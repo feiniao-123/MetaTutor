@@ -31,10 +31,27 @@ def packet(memory, user, target, query="", budget=800):
             return False
         return True
 
-    for row in ctx["gaps"]:
-        offer("gaps", compact(row))
-    for row in ctx["anchors"]:
-        offer("anchors", compact(row))
+    gaps = list(map(compact, ctx["gaps"]))
+    anchors = list(map(compact, ctx["anchors"]))
+    # If the complete boundary fits, preserve its order exactly. Otherwise
+    # reserve room for an actionable gap and one verified anchor before
+    # adding intermediate gaps. Keep each evidence row indivisible.
+    data.update(gaps=gaps, anchors=anchors)
+    if len(encode()) > budget:
+        data.update(gaps=[], anchors=[], omitted=True)
+        remaining = {"gaps": iter(gaps), "anchors": iter(anchors)}
+        for group, rows in remaining.items():
+            for row in rows:
+                if offer(group, row):
+                    break
+        for group, rows in remaining.items():
+            for row in rows:
+                offer(group, row)
+        # JSON true is one character shorter than false. If that difference
+        # alone made all rows fit, omit one rather than misreport completeness.
+        if data["gaps"] == gaps and data["anchors"] == anchors:
+            group = "gaps" if len(gaps) > 1 or not anchors else "anchors"
+            data[group].pop()
     path = ctx["path"]
     if path and any(path["id"] == target+"/"+a[0] for a in data["anchors"]):
         offer("references", ["path", path["source"], path["body"]])

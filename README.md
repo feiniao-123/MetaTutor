@@ -123,6 +123,7 @@ MetaTutor/
 │  ├─ packet.py        筛选资料并生成限长 JSON
 │  ├─ demo.py          四人同题演示
 │  ├─ benchmark.py     15 个离线对照场景
+│  ├─ budget_benchmark.py  短上下文的起点与缺口保留对照
 │  ├─ replay_benchmark.py  重复提及的状态读取耗时
 │  ├─ holdout.py        独立提取样例
 │  ├─ paired_eval.py    复用同一份模型回复比较补查效果
