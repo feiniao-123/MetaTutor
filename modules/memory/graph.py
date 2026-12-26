@@ -62,14 +62,17 @@ class Graph:
     def _load(self):
         return load_catalog(json.loads(r[0]) for r in self.db.execute("SELECT payload FROM catalog"))
 
-    def boundary(self, user, target, limit=4):
+    def boundary(self, user, target, limit=4, *, explain=False):
         """Nearest verified skills, unresolved leaves and intermediate gaps."""
         if limit < 1:
             raise ValueError("limit")
 
+        now = self.clock()
+        selected = {}
+
         @lru_cache(None)
         def state(k):
-            return self.state(user, k)
+            return self._state_at(user, k, now)
 
         @lru_cache(None)
         def walk(k):
@@ -80,24 +83,38 @@ class Graph:
                 parts = [walk(x) for x in group]
                 anchors = tuple(dict.fromkeys(a for aa, _ in parts for a in aa))
                 gaps = tuple(dict.fromkeys(g for _, gg in parts for g in gg))
-                options.append((anchors, gaps))
-            a, g = min(options, key=lambda pair: (len(pair[1]), len(pair[0])), default=((), ()))
+                options.append((anchors, gaps, group))
+            a, g, selected[k] = min(options, key=lambda pair: (len(pair[1]), len(pair[0])),
+                                    default=((), (), ()))
             return a, g + (k,)
 
         a, g = walk(target)
         path = None
+        bridge = None
         if target in g:
             g = g[:-1]
             options = [k for k in self.bridges.get(target, ()) if state(k)["status"] == "verified"]
-            paths = {r["id"]: r for r in self.notes(user, "path")}
+
             if options:
+                paths = {r["id"]: r for r in self._visible(user, "path")}
                 best = max(options, key=lambda k: paths.get(target+"/"+k, {}).get("updated", -1))
+                bridge = best
                 a = tuple(dict.fromkeys((*a, best)))
                 if best in a[:limit]:
                     path = paths.get(target+"/"+best)
-        return dict(target=state(target), anchors=[state(k) for k in a[:limit]],
+        result = dict(target=state(target), anchors=[state(k) for k in a[:limit]],
                     gaps=[state(k) for k in g[:limit]], path=path,
                     omitted_anchors=max(0, len(a)-limit), omitted_gaps=max(0, len(g)-limit))
+
+        if explain:
+            # Full chosen route only. No alternate branches or unrelated history.
+            result["route"] = [
+                {"skill": k, "requires": list(selected[k]), "status": state(k)["status"]}
+                for k in (*g, target) if k in selected
+            ]
+            result["bridge"] = bridge
+            result["as_of"] = now
+        return result
 
     def mentions(self, text):
         """Literal student mentions only. No generated grades."""
@@ -110,6 +127,6 @@ class Graph:
 
     def observe(self, user, source, text):
         mentions = list(self.mentions(text))
-        for hit in mentions:
-            self.record(user, hit["skill"], source, "seen")
+        if mentions:
+            self.record_many(user, source, {hit["skill"]: "seen" for hit in mentions})
         return mentions

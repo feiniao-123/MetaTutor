@@ -154,3 +154,29 @@ finally:
 ~~~
 
 ID 以小写英文字母起始，后续为小写字母或数字，总长度最多 48。requires 内层同时满足，外层任选一组。bridges 仅表示可选理解路径。重复 ID、跨技能别名冲突、未知引用、自指或硬前置环会导致整批回滚。目录对所有用户可见，不能用于存放私人学习记录。
+
+## 7. 多轮记录与检索解释
+
+m.record_many(user, source, events) 接收同一来源的多技能事件字典，返回按技能 ID 索引的状态字典。所有事件在一个 SQLite 事务内写入，共用一个时间点。空字典、未知技能、同一技能与来源的结果冲突均拒绝整批。observe 内部也使用这个接口。不同题目的来源 ID 仍需区分。
+
+~~~python
+from modules.memory.store import Memory
+
+m = Memory()
+try:
+    m.record_many("u", "exam-1", {"predict":"apply", "weight":"fail"})
+    m.record("u", "predict", "oral-2", "explain")
+    result = m.boundary("u", "combine", explain=True)
+    print(result["route"])
+    assert result["route"][-1]["requires"] == ["predict", "weight"]
+    assert result["anchors"][0]["id"] == "predict"
+    assert result["gaps"][0]["status"] == "needs_review"
+finally:
+    m.db.close()
+~~~
+
+boundary 的可选参数 explain=True 额外返回三个字段。route 按依赖顺序列出本次选中且未验证的节点及其直接前置，遇到已验证技能停止展开。bridge 是另选的可用理解起点 ID，没有时为 None。as_of 是本次查询统一采用的 Unix 时间。route 和 bridge 供界面查看完整决策，不受 limit 限制。packet 仍按原来的预算输出，不附加整张图。
+
+撤销后，当前用户同来源的整条笔记和路径退出导师检索，避免无法细分的旧结论再次进入上下文。该来源下其他技能的独立证据仍有效。forget 会隐藏已有的同来源笔记，直接关联的路径删除。本人通过 notes 仍能查到保留的原始笔记。用新来源覆盖笔记后可重新参与检索。此机制按来源 ID 判断，无法识别复制到其他来源的旧结论。请让上游为每次作答分配稳定且足够细的来源 ID。
+
+suggest 的关键字参数 recover 默认为 True，可补回内置别名明确命中的个人自述。设置 recover=False 时只保留经过目录与原文校验的模型候选。两个模式都不会直接修改状态。复现方式见[多轮实验](记忆库多轮实验.md)。

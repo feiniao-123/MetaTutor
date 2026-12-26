@@ -6,7 +6,7 @@ MetaTutor 是面向大学生的个人学习助手。团队分工包括主控与�
 
 例如，学生问“卡尔曼滤波是什么”。如果他通过了加权平均的复述和应用检查，记忆库会把加权平均作为可用起点。后来他在一道变式题中出错，这个起点就会退出推荐。之前的成功记录仍可追溯。若发现是题目判错了，撤销那条错误记录即可重新计算。
 
-[Python 接口与数据格式](docs/api.md) · [设计取舍](docs/记忆库设计与联调.md) · [实验与限制](docs/记忆库实验与接口.md) · [团队分工](docs/工作说明书.md)
+[多轮实验与性能](docs/记忆库多轮实验.md) · [Python 接口与数据格式](docs/api.md) · [设计取舍](docs/记忆库设计与联调.md) · [实验与限制](docs/记忆库实验与接口.md) · [团队分工](docs/工作说明书.md)
 
 ## 1. 本地运行
 
@@ -40,7 +40,8 @@ try:
 
     m.record(user, "weight", "quiz-1", "explain")
     m.record(user, "weight", "quiz-2", "apply")
-    result = m.boundary(user, "kf")
+    result = m.boundary(user, "kf", explain=True)
+    print(result["bridge"])  # weight
     print([(x["id"], x["status"]) for x in result["anchors"]])
     # [('weight', 'verified')]
     print(packet(m, user, "kf", query="小车位置", budget=500))
@@ -122,8 +123,11 @@ MetaTutor/
 │  ├─ packet.py        筛选资料并生成限长 JSON
 │  ├─ demo.py          四人同题演示
 │  ├─ benchmark.py     15 个离线对照场景
+│  ├─ replay_benchmark.py  重复提及的状态读取耗时
+│  ├─ holdout.py        独立提取样例
+│  ├─ paired_eval.py    复用同一份模型回复比较补查效果
 │  └─ live_check.py    12 个联网提取场景
-├─ tests/              test_memory.py、test_memory_extended.py
+├─ tests/              test_memory*.py，含 180 天连续学习回放
 ├─ docs/               团队分工、接口、设计与实验
 ├─ backend/app/main.py 后端入口占位
 ├─ modules/            agent、teaching、multimodal 为预留目录

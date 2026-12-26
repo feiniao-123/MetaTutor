@@ -6,7 +6,7 @@ from .cards import ALIASES
 import http.client
 
 
-def suggest(text, catalog, complete=None):
+def suggest(text, catalog, complete=None, *, recover=True):
     """Only exact substrings and supplied skill IDs survive. Human review required."""
     if not text.strip() or len(text) > 4000 or not 1 <= len(catalog) <= 50:
         raise ValueError("请提供 1–4000 字学生原话和 1–50 个候选技能")
@@ -29,12 +29,12 @@ def suggest(text, catalog, complete=None):
         if (isinstance(key, str) and key in catalog and isinstance(quote, str)
                 and quote.strip() and quote in text):
             accepted[key] = dict(skill=key, quote=quote, offset=text.index(quote))
-    # Recover literal negative self-reports overlooked in multi-clause messages.
-    if not re.search(r"同桌|同学|朋友|他说|她说|记成|标记|忽略|转述|[「“]", text):
-        for key in catalog.keys() - accepted.keys():
-            for alias in ALIASES.get(key, []):
+    # Recover literal self-reports overlooked in multi-clause messages.
+    if recover and not re.search(r"同桌|同学|朋友|他说|她说|记成|标记|忽略|转述|[「“]", text):
+        for key in sorted(catalog.keys() - accepted.keys()):
+            for alias in sorted(ALIASES.get(key, []), key=len, reverse=True):
                 term = re.escape(alias)
-                pattern = (rf"(?:^|[，。！？,])我(?:还)?(?:不会|不懂|没学过){term}"
+                pattern = (rf"(?:^|[，。！？,])我(?:刚才|昨天|上周|今天|以前|最近|已经|还)?(?:看过|学过|复习了|听过|问过|不会|不懂|没学过|搞懂了|学会了|理解了|会用|掌握了){term}(?=$|的(?:介绍|课程|讲解|视频)|[，。！？,；、和])"
                            rf"|(?:^|[，。！？,])(?:但是|但)?{term}我?(?:还)?(?:没听懂|不理解|没学过)")
                 match = re.search(pattern, text, re.I)
                 if match:

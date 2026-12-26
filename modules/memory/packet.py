@@ -45,7 +45,7 @@ def packet(memory, user, target, query="", budget=800):
     terms = grams(query) if query.strip() else set()
     ranked = []
     for category in ("journal", "material"):
-        for note in memory.notes(user, category):
+        for note in memory._visible(user, category):
             tokens = grams(note["body"])
             score = len(tokens & terms) / len(tokens | terms)
             if note["source"] in linked or score:

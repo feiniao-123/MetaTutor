@@ -27,6 +27,26 @@ class Memory(Graph):
         self.db.execute("""CREATE TABLE IF NOT EXISTS withdrawn(
             seq INTEGER PRIMARY KEY, reason TEXT NOT NULL, withdrawn_at REAL NOT NULL)""")
 
+        self.db.execute("""CREATE TABLE IF NOT EXISTS hidden_notes(
+            user_id TEXT NOT NULL, category TEXT NOT NULL, id TEXT NOT NULL,
+            PRIMARY KEY(user_id,category,id))""")
+        self.db.execute("CREATE INDEX IF NOT EXISTS by_source ON evidence(user_id,source)")
+
+        self.db.execute("CREATE INDEX IF NOT EXISTS timeline ON evidence(user_id, skill, seq)")
+        self.db.execute("""CREATE INDEX IF NOT EXISTS graded_timeline
+            ON evidence(user_id, skill, seq) WHERE kind <> 'seen'""")
+
+    def _visible(self, user, category):
+        """Exclude withdrawn sources and notes detached by a forget operation."""
+        return [dict(row) for row in self.db.execute("""
+            SELECT id, body, source, updated FROM notes n
+            WHERE user_id=? AND category=? AND NOT EXISTS (
+                SELECT 1 FROM hidden_notes h WHERE h.user_id=n.user_id
+                AND h.category=n.category AND h.id=n.id)
+            AND NOT EXISTS (SELECT 1 FROM evidence e JOIN withdrawn w USING(seq)
+                WHERE e.user_id=n.user_id AND e.source=n.source)
+            ORDER BY updated DESC,id""", (user, category))]
+
     def withdraw(self, user, skill, source, reason):
         if not reason.strip():
             raise ValueError("请说明撤销原因")
@@ -40,33 +60,61 @@ class Memory(Graph):
         return self.state(user, skill)
 
     def record(self, user, skill, source, kind):
-        if skill not in self.cards or kind not in KINDS or not user.strip() or not source.strip():
+        return self.record_many(user, source, {skill: kind})[skill]
+
+    def record_many(self, user, source, events):
+        """One source, one transaction. events maps skill IDs to trusted event kinds."""
+        if not events or not user.strip() or not source.strip() or any(
+                k not in self.cards or v not in KINDS for k, v in events.items()):
             raise ValueError("无效的用户、技能、来源或事件")
         with self.db:
-            self.db.execute("""INSERT INTO evidence(user_id,skill,source,kind,at)
-                VALUES (?,?,?,?,?) ON CONFLICT(user_id,skill,source) DO NOTHING""",
-                            (user, skill, source, kind, self.clock()))
-            if self.db.execute("""SELECT kind FROM evidence WHERE user_id=?
-                    AND skill=? AND source=?""", (user, skill, source)).fetchone()[0] != kind:
-                raise ValueError("同一来源的结果不一致，请核对后另记纠错事件")
-        return self.state(user, skill)
+            at = self.clock()
+            for skill, kind in events.items():
+                self.db.execute("""INSERT INTO evidence(user_id,skill,source,kind,at)
+                    VALUES (?,?,?,?,?) ON CONFLICT(user_id,skill,source) DO NOTHING""",
+                                (user, skill, source, kind, at))
+                old = self.db.execute("""SELECT kind FROM evidence WHERE user_id=?
+                    AND skill=? AND source=?""", (user, skill, source)).fetchone()[0]
+                if old != kind:
+                    raise ValueError("同一来源的结果不一致，请核对后另记纠错事件")
+            return {skill: self._state_at(user, skill, at) for skill in events}
 
     def forget(self, user, skill):
         if skill not in self.cards:
             raise KeyError(skill)
         with self.db:
+            # Keep personal notes readable, but do not revive them in tutor retrieval.
+            self.db.execute("""INSERT OR IGNORE INTO hidden_notes
+                SELECT user_id,category,id FROM notes WHERE user_id=? AND source IN
+                (SELECT source FROM evidence WHERE user_id=? AND skill=?)""", (user, user, skill))
             self.db.execute("""DELETE FROM withdrawn WHERE seq IN
                 (SELECT seq FROM evidence WHERE user_id=? AND skill=?)""", (user, skill))
             self.db.execute("DELETE FROM evidence WHERE user_id=? AND skill=?", (user, skill))
 
+            self.db.execute("""DELETE FROM hidden_notes WHERE user_id=? AND category='path'
+                AND (id LIKE ? OR id LIKE ?)""", (user, skill + "/%", "%/" + skill))
             self.db.execute("""DELETE FROM notes WHERE user_id=? AND category='path'
                 AND (id LIKE ? OR id LIKE ?)""", (user, skill + "/%", "%/" + skill))
 
     def state(self, user, skill):
+        return self._state_at(user, skill, self.clock())
+
+    def _state_at(self, user, skill, now):
         name = self.cards[skill][0]
-        rows = self.db.execute("""SELECT source,kind,at FROM evidence
-            WHERE user_id=? AND skill=? AND seq NOT IN (SELECT seq FROM withdrawn) ORDER BY seq""", (user, skill))
-        return dict(id=skill, canonical_name=name, **replay(rows, self.clock()))
+        # Only the first active event can establish exposed. The last carries
+        # recency and expiry. Every intervening non-mention is still replayed.
+        rows = self.db.execute("""
+            SELECT source,kind,at FROM evidence WHERE seq IN (
+                SELECT seq FROM evidence WHERE user_id=?1 AND skill=?2 AND kind <> 'seen'
+                    AND seq NOT IN (SELECT seq FROM withdrawn)
+                UNION ALL
+                SELECT (SELECT seq FROM evidence WHERE user_id=?1 AND skill=?2
+                    AND seq NOT IN (SELECT seq FROM withdrawn) ORDER BY seq LIMIT 1)
+                UNION ALL
+                SELECT (SELECT seq FROM evidence WHERE user_id=?1 AND skill=?2
+                    AND seq NOT IN (SELECT seq FROM withdrawn) ORDER BY seq DESC LIMIT 1)
+            ) ORDER BY seq""", (user, skill))
+        return dict(id=skill, canonical_name=name, **replay(rows, now))
 
     def search(self, user, query):
         return [self.state(user, key) for key, card in self.cards.items()
@@ -88,6 +136,9 @@ class Memory(Graph):
             if anchor not in self.bridges.get(target, ()):
                 raise ValueError("未知的理解路径")
         with self.db:
+            self.db.execute("""DELETE FROM hidden_notes WHERE user_id=? AND category=?
+                AND id=? AND EXISTS (SELECT 1 FROM notes WHERE user_id=? AND category=?
+                AND id=? AND source<>?)""", (user, category, key, user, category, key, source))
             self.db.execute("""INSERT INTO notes VALUES(?,?,?,?,?,?)
                 ON CONFLICT(user_id,category,id) DO UPDATE SET
                 body=excluded.body,source=excluded.source,updated=excluded.updated""",
@@ -101,6 +152,8 @@ class Memory(Graph):
 
     def remove(self, user, category, key):
         with self.db:
+            self.db.execute("DELETE FROM hidden_notes WHERE user_id=? AND category=? AND id=?",
+                            (user, category, key))
             self.db.execute("DELETE FROM notes WHERE user_id=? AND category=? AND id=?",
                             (user, category, key))
 
@@ -112,7 +165,7 @@ class Memory(Graph):
                        sum(x["status"] != "verified" for x in route))
         gaps = [x for x in required if x["status"] != "verified"]
         anchors = [x for x in required if x["status"] == "verified"]
-        paths = {r["id"]: r for r in self.notes(user, "path", target + "/")}
+        paths = {r["id"]: r for r in self._visible(user, "path")}
         path = None
         for key in sorted(self.bridges.get(target, ()), key=lambda k: target+"/"+k not in paths):
             entry = self.state(user, key)
