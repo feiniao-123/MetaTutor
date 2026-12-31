@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
@@ -11,12 +12,15 @@ import 'package:metatutor/provider.dart';
 class Tutor extends ProviderConfig {
   Tutor() : super('https://example.com/v1', 'sample', 'fake');
   String sent = '';
+  Completer<void>? wait;
   @override
   Stream<String> ask(
     HttpClient http,
     List<Map<String, String>> history,
     String topic,
   ) async* {
+    final hold = wait;
+    if (hold != null) await hold.future;
     sent = history.last['content']!;
     if (topic.contains('前置讲解')) {
       yield '{"steps":[]}';
@@ -152,8 +156,13 @@ void main() {
       {'role': 'user', 'content': '质量如何计算'},
     ];
     Data? request;
+    final grades = <Data>[];
     final lib = Library((r) async {
       request = r;
+      if (r['op'] == 'grade') {
+        grades.add(r);
+        if (grades.length == 1) return {'error': '写入暂不可用'};
+      }
       return {
         'rev': 1,
         'nodes': <String, Data>{
@@ -183,10 +192,31 @@ void main() {
     }
 
     await tap('学习路径');
+    Future<void> stop(String begin, String stop, {String? confirm}) async {
+      final delayed = config.wait = Completer<void>();
+      if (confirm != null) await tap(begin);
+      final target = find.text(confirm ?? begin).last;
+      await t.ensureVisible(target);
+      await t.tap(target);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 550));
+      await t.pump();
+      expect(w.jobs.value, isNotEmpty);
+      await tap(stop);
+      expect(w.jobs.value, isEmpty);
+      config.wait = null;
+      delayed.complete();
+      await t.pumpAndSettle();
+    }
+
+    await stop('生成学习路径', '停止规划', confirm: '生成路径');
+    expect(w.plan, isNull);
     await tap('生成学习路径');
     await tap('生成路径');
     expect(config.sent, contains('质量如何计算'));
     await tap('本节练习 · 10 题');
+    await stop('生成本节十道单选题', '停止命题');
+    expect(w.quizzes, isEmpty);
     await tap('生成本节十道单选题');
     expect(find.byType(AlertDialog), findsNothing);
     expect(w.quizzes.single['items'], hasLength(10));
@@ -202,6 +232,15 @@ void main() {
     await tap('交卷');
     expect(w.quizzes.single['score'], isNotNull);
     expect(request!['op'], 'grade');
+    expect(w.quizzes.single['synced'], isNot(true));
+    await lib.send('read');
+    await t.pumpAndSettle();
+    expect(w.quizzes.single['synced'], true);
+    expect(grades, hasLength(2));
+    expect(grades.first['attempt'], grades.last['attempt']);
+    await lib.send('read');
+    await t.pumpAndSettle();
+    expect(grades, hasLength(2));
     expect(recentPractice(w, w.node!), isNotEmpty);
     await tap('知识图谱');
     final a = t.getCenter(find.text('甲节点')) - const Offset(0, 44);

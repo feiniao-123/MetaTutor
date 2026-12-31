@@ -108,9 +108,15 @@ $topic
         _ => '服务请求失败（HTTP ${res.statusCode}），请检查接口配置。',
       });
     }
-    bool received = false;
+    bool received = false, streamed = false, finished = false;
     String parse(String text) {
       final data = jsonDecode(text);
+      if (data['type'] == 'response.completed') finished = true;
+      if (data['status'] == 'incomplete' ||
+          data['status'] == 'failed' ||
+          data['response']?['status'] == 'incomplete') {
+        throw const FormatException('模型回答未完成，请缩短问题后重试。');
+      }
       if (data['error'] != null ||
           [
             'response.failed',
@@ -132,6 +138,13 @@ $topic
       final choices = data['choices'] as List?;
       if (choices == null || choices.isEmpty) return '';
       final entry = choices.first;
+      final reason = entry['finish_reason'];
+      if (reason == 'length' || reason == 'content_filter') {
+        throw FormatException(
+          reason == 'length' ? '回答超过模型长度上限，请缩短提问或分段生成。' : '服务未能返回完整回答，请调整问题。',
+        );
+      }
+      if (reason == 'stop') finished = true;
       return (entry['delta'] ?? entry['message'])?['content'] ?? '';
     }
 
@@ -143,17 +156,24 @@ $topic
     await for (final line in lines) {
       if (line.startsWith('data:')) {
         final data = line.substring(5).trim();
-        if (data == '[DONE]') break;
+        streamed = true;
+        if (data == '[DONE]') {
+          finished = true;
+          break;
+        }
         if (data.isEmpty) continue;
         final token = parse(data);
         if (token.isNotEmpty) {
           received = true;
           yield token;
         }
-        if (responses && data.contains('"response.completed"')) break;
-      } else if (line.startsWith('{') || raw.isNotEmpty) {
+        if (finished) break;
+      } else if (line.trimLeft().startsWith('{') || raw.isNotEmpty) {
         raw.writeln(line);
       }
+    }
+    if (streamed && !finished) {
+      throw const FormatException('回答传输中断，已收到的内容可能不完整。请重试。');
     }
     if (!received && raw.isNotEmpty) {
       final value = parse(raw.toString());

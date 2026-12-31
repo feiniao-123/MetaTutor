@@ -236,12 +236,32 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     lib.focus = w.node;
     lib.addListener(changed);
     if (w.error.isEmpty) {
-      lib.send('read', {
+      lib.initialize({
         'grade': w.grade,
         'seeds': seeds(w.grade!),
         'chats': w.chats,
         'legacy': [for (int i = 0; i < stages.length; i++) w.notes[i] ?? ''],
       });
+    }
+  }
+
+  bool syncingPapers = false;
+  Future<void> flushGrades() async {
+    if (syncingPapers || lib.busy || lib.error.isNotEmpty || !mounted) return;
+    syncingPapers = true;
+    try {
+      for (final paper in w.quizzes.reversed.toList()) {
+        if (!mounted || lib.busy || w.error.isNotEmpty) break;
+        if (paper['score'] == null ||
+            paper['attempt'] == null ||
+            paper['synced'] == true ||
+            !lib.nodes.containsKey(paper['node'])) {
+          continue;
+        }
+        if (!await saveGrade(w, lib, paper)) break;
+      }
+    } finally {
+      syncingPapers = false;
     }
   }
 
@@ -263,6 +283,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (w.node != id || dirty) {
       w.node = id;
       w.save();
+    }
+    if (!lib.busy &&
+        !syncingPapers &&
+        lib.error.isEmpty &&
+        w.quizzes.any(
+          (q) =>
+              q['score'] != null &&
+              q['attempt'] != null &&
+              q['synced'] != true &&
+              q['inFlight'] != true,
+        )) {
+      Future.microtask(flushGrades);
     }
   }
 

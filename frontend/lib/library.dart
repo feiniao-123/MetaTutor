@@ -38,10 +38,30 @@ class Library extends ChangeNotifier {
   String? focus;
   bool showBasics = false;
   Set<String> pinned = {};
+  Set<String> _discussed = {};
+  // Visibility is a presentation choice. Keep explicit dependencies available
+  // to teaching even when a foundation has been collapsed in the graph.
+  List<String> prerequisites(String id) {
+    final parents = <String, List<String>>{};
+    for (final edge in edges) {
+      if (edge['type'] == 'requires' || edge['reason'] == '递进知识') {
+        parents.putIfAbsent(edge['to'], () => []).add(edge['from']);
+      }
+    }
+    final seen = {id}, queue = [id];
+    for (int i = 0; i < queue.length; i++) {
+      for (final key in parents[queue[i]] ?? const <String>[]) {
+        if (nodes.containsKey(key) && seen.add(key)) queue.add(key);
+      }
+    }
+    return queue.skip(1).toList();
+  }
+
   bool basic(String id) {
     final n = nodes[id]!;
     return (n['foundation'] == true || n['coveredBy'] != null) &&
         !pinned.contains(id) &&
+        !_discussed.contains(id) &&
         n['review'] != true &&
         n['status'] == 'unseen' &&
         n['note'] == '' &&
@@ -86,7 +106,7 @@ class Library extends ChangeNotifier {
         : level >= 3
         ? '可使用基本加减乘除'
         : '仅以本年级之前的知识为起点';
-    return '年级推定（未经验证）· $prior。若学生明确不懂或出现错误，优先补对应基础。${revisit.isEmpty ? "" : "需先确认的知识有 $revisit。"}';
+    return '年级推定（未经验证，仅限未标记疑点的知识）· $prior。补习标记、错误记录和学生本轮明确不懂的内容优先于上述推定，须先补对应基础。${revisit.isEmpty ? "" : "需先确认的知识有 $revisit。"}';
   }
 
   bool space(String? id) => nodes[id]?['kind'] == 'space';
@@ -131,6 +151,12 @@ class Library extends ChangeNotifier {
         .toList();
   }
 
+  Data? _initial;
+  Future<bool> initialize(Data request) async {
+    _initial = request;
+    return send('read');
+  }
+
   Future<void> sync(List<Data> chats, {bool partial = false}) async {
     while (busy) {
       await Future<void>.delayed(const Duration(milliseconds: 80));
@@ -144,7 +170,13 @@ class Library extends ChangeNotifier {
     error = '';
     notifyListeners();
     try {
-      final result = await invoke({'op': op, 'rev': data['rev'], ...args});
+      final result = await invoke({
+        'op': op,
+        'rev': data['rev'],
+        if (op == 'read' && _initial != null) ..._initial!,
+        ...args,
+      });
+      if (op == 'read' && result['error'] == null) _initial = null;
       if (result['error'] != null) {
         error = result['error'];
         missing = result['missing'];
@@ -153,6 +185,10 @@ class Library extends ChangeNotifier {
       }
       missing = null;
       data = result;
+      _discussed = {
+        for (final keys in (result['dialogs'] as Map? ?? {}).values)
+          ...List<String>.from(keys),
+      };
       if (op == 'create' || op == 'merge' || op == 'delete') {
         stage = null;
         focus = result['selected'];

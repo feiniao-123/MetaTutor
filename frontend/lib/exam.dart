@@ -1,5 +1,27 @@
 part of 'main.dart';
 
+Future<bool> saveGrade(Workspace workspace, Library library, Data paper) async {
+  if (paper['inFlight'] == true || library.busy || workspace.error.isNotEmpty) {
+    return false;
+  }
+  paper['inFlight'] = true;
+  try {
+    final ok = await library.send(
+      paper['withdrawn'] == true ? 'withdrawGrade' : 'grade',
+      {
+        'id': paper['node'],
+        'attempt': paper['attempt'],
+        'score': paper['score'],
+      },
+    );
+    if (ok) paper['synced'] = true;
+    return ok;
+  } finally {
+    paper.remove('inFlight');
+    workspace.save();
+  }
+}
+
 class Exam extends StatefulWidget {
   final Workspace w;
   final Library lib;
@@ -18,6 +40,17 @@ class _ExamState extends State<Exam> {
   void dispose() {
     http?.close(force: true);
     super.dispose();
+  }
+
+  void stopExam() {
+    final client = http;
+    if (client == null) return;
+    setState(() {
+      http = null;
+      error = '已停止命题，原试卷保持不变。';
+    });
+    w.progress(client);
+    client.close(force: true);
   }
 
   Future<void> start() async {
@@ -42,6 +75,12 @@ class _ExamState extends State<Exam> {
       error = '';
     });
     final tracker = w;
+    bool current() =>
+        mounted &&
+        http == client &&
+        w.node == id &&
+        w.plan == plan &&
+        plan['index'] == index;
     tracker.progress(client, '正在生成十道单选题并核对选项…');
     try {
       final items = await generate(
@@ -50,7 +89,7 @@ class _ExamState extends State<Exam> {
         examination,
         material,
       );
-      if (!mounted || w.node != id || w.plan != plan) return;
+      if (!current()) return;
       w.quizzes.insert(0, {
         'attempt': DateTime.now().microsecondsSinceEpoch.toString(),
         'node': id,
@@ -62,11 +101,14 @@ class _ExamState extends State<Exam> {
       });
       w.save();
     } catch (e) {
+      if (!current()) return;
       error = e is FormatException ? e.message : '出题失败，请检查模型服务。';
     } finally {
-      tracker.progress(client);
       client.close(force: true);
-      if (mounted) setState(() => http = null);
+      if (mounted && http == client) {
+        tracker.progress(client);
+        setState(() => http = null);
+      }
     }
   }
 
@@ -82,32 +124,36 @@ class _ExamState extends State<Exam> {
     final workspace = w;
     final library = widget.lib;
     setState(() => syncing = true);
-    final ok = await library.send(withdraw ? 'withdrawGrade' : 'grade', {
-      'id': paper['node'],
-      'attempt': paper['attempt'],
-      'score': paper['score'],
-    });
-    if (ok) {
-      paper['synced'] = true;
-      if (withdraw) paper['withdrawn'] = true;
+    if (withdraw) {
+      paper['withdrawn'] = true;
+      paper['synced'] = false;
       workspace.save();
     }
+    final ok = await saveGrade(workspace, library, paper);
     if (mounted) {
       setState(() {
         syncing = false;
-        error = ok ? '' : '记忆同步失败，请稍后重试。';
+        if (ok) error = '';
       });
     }
   }
 
   Widget syncStatus(Data paper) {
     if (paper['attempt'] == null) return sub('历史试卷 · 未写入掌握记录');
-    if (paper['withdrawn'] == true) return sub('已撤销，保留原卷供查阅');
+    if (paper['withdrawn'] == true && paper['synced'] == true) {
+      return sub('已撤销，保留原卷供查阅');
+    }
     final saved = paper['synced'] == true;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        sub(saved ? '已写入节点学习记录' : '记忆待同步'),
+        sub(
+          saved
+              ? '已写入节点学习记录'
+              : paper['withdrawn'] == true
+              ? '撤销待同步'
+              : '成绩已保存在本机，等待同步到记忆库',
+        ),
         TextButton(
           onPressed: syncing || widget.lib.busy
               ? null
@@ -247,6 +293,12 @@ class _ExamState extends State<Exam> {
                         : '生成本节十道单选题',
                   ),
                 ),
+              if (http != null)
+                TextButton.icon(
+                  onPressed: stopExam,
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  label: const Text('停止命题'),
+                ),
               if (sheet == null) sub('生成时发送本节目标、已保存的章节节选、笔记摘录、近期练习与问答。'),
               if (sheet != null && submitted) syncStatus(sheet),
               if (error != '') Text(error, style: style(14, Colors.deepOrange)),
@@ -279,7 +331,9 @@ class _ExamState extends State<Exam> {
                           sheet['submittedAt'] = DateTime.now()
                               .toIso8601String();
                           w.save();
-                          await syncPaper(sheet);
+                          if (mounted && sheet['attempt'] != null) {
+                            await syncPaper(sheet);
+                          }
                         }
                       },
                 child: Text('统一交卷 · $count / 10'),

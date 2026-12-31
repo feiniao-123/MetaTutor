@@ -5,6 +5,35 @@ import 'package:metatutor/main.dart';
 import 'package:metatutor/library.dart';
 
 void main() {
+  test('前置逐层回溯，避开普通关联、循环关系和无关的折叠项', () {
+    final lib = Library((r) async => {})
+      ..data = {
+        'nodes': <String, Data>{
+          for (final n in ['甲', '乙', '丙', '丁', '戊'])
+            n: {
+              'name': n,
+              'prior': true,
+              'note': '',
+              'status': 'unseen',
+              'foundation': true,
+              if (n == '乙') 'review': true,
+            },
+        },
+        'edges': <Data>[
+          {'from': '甲', 'to': '乙', 'type': 'requires'},
+          {'from': '乙', 'to': '丙', 'type': 'bridge', 'reason': '递进知识'},
+          {'from': '丙', 'to': '甲', 'type': 'bridge', 'reason': '递进知识'},
+          {'from': '丁', 'to': '乙', 'type': 'bridge', 'reason': '答疑拓展'},
+        ],
+      };
+    expect(lib.prerequisites('丙'), ['乙', '甲']);
+    final ctx = teachingContext(lib, '丙');
+    expect(ctx['年级推定起点'], contains('甲'));
+    for (final k in ['乙', '丁', '戊']) {
+      expect(ctx['年级推定起点'], isNot(contains(k)));
+    }
+    expect(ctx['非起点（未验证或需补习）'], contains('乙'));
+  });
   testWidgets('量子答疑渲染行间、行内、双重转义公式，保留代码字面量', (t) async {
     const body = r'''频率为 \(f\) 的光，一份能量是
 \[

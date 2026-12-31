@@ -6,6 +6,67 @@ import 'package:metatutor/workspace.dart';
 import 'package:metatutor/library.dart';
 
 void main() {
+  test('中断写入后优先恢复完整新版本，损坏则回退且保留备份', () {
+    final d = Directory.systemTemp.createTempSync('mt_prepared');
+    addTearDown(() => d.deleteSync(recursive: true));
+    final f = File('${d.path}/state.json');
+    final backup = File('${f.path}.bak');
+    final pending = File('${f.path}.new');
+    Workspace(backup)
+      ..grade = '高三'
+      ..save();
+    Workspace(pending)
+      ..grade = '大一'
+      ..save();
+    expect((Workspace(f)..load()).grade, '大一');
+    f.deleteSync();
+    pending.writeAsStringSync('{');
+    expect((Workspace(f)..load()).grade, '高三');
+    expect(backup.existsSync(), isTrue);
+  });
+  test('损坏试卷不能在打开页面时触发越界，也不能覆盖原件', () {
+    final d = Directory.systemTemp.createTempSync('mt_corrupt');
+    addTearDown(() => d.deleteSync(recursive: true));
+    final f = File('${d.path}/state.json');
+    final w = Workspace(f);
+    w.quizzes.add({'items': [], 'picks': []});
+    w.save();
+    final original = f.readAsStringSync();
+    final broken = Workspace(f)..load();
+    expect(broken.blocked, isTrue);
+    broken.save();
+    expect(f.readAsStringSync(), original);
+  });
+  test('首次读取失败后重试仍带年级信息，成功后不重复初始化', () async {
+    final requests = <Data>[];
+    final l = Library((r) async {
+      requests.add(r);
+      if (requests.length == 1) return {'error': '暂时不可用'};
+      return {'nodes': <String, Data>{}};
+    });
+    await l.initialize({'grade': '大一'});
+    await l.send('read');
+    await l.send('read');
+    expect(requests.map((r) => r['grade']), ['大一', '大一', null]);
+  });
+  test('成绩提交失败不丢失，重试和撤销使用同一个编号', () async {
+    final requests = <Data>[];
+    final w = Workspace();
+    final l = Library((r) async {
+      requests.add(r);
+      if (requests.length == 1) return {'error': '暂时不可用'};
+      return {'nodes': <String, Data>{}};
+    });
+    final p = <String, dynamic>{'attempt': '702', 'score': 80, 'node': 'x'};
+    expect(await saveGrade(w, l, p), false);
+    expect(p['inFlight'], isNull);
+    expect(await saveGrade(w, l, p), true);
+    expect(p['synced'], true);
+    p['withdrawn'] = true;
+    expect(await saveGrade(w, l, p), true);
+    expect(requests.last['op'], 'withdrawGrade');
+    expect(requests.every((r) => r['attempt'] == '702'), true);
+  });
   test('原文节选不会串入下一章或另一页', () {
     final snippets = sectionEvidence(
       '第13章 气体动理论\n温度\n第14章 热力学第一定律\n功和内能\n[PDF页30]\n其他内容',

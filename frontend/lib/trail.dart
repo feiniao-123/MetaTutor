@@ -310,7 +310,6 @@ class Trail extends StatefulWidget {
 class _TrailState extends State<Trail> {
   Workspace get w => widget.w;
   Library get lib => widget.lib;
-  late String goal = widget.w.plan?['goal'] ?? '';
   String error = '';
   CourseSearch? search;
   HttpClient? http;
@@ -321,11 +320,24 @@ class _TrailState extends State<Trail> {
     super.dispose();
   }
 
+  void stopPlanning() {
+    final client = http;
+    if (client == null) return;
+    setState(() {
+      http = null;
+      error = '已停止规划，原路径保持不变。';
+    });
+    w.progress(client);
+    search?.close();
+    search = null;
+    client.close(force: true);
+  }
+
   Future<void> buildPath() async {
     final id = lib.focus!;
     var book = w.plan?['book'] as String? ?? '';
     var schedule = w.plan?['schedule'] as String? ?? '';
-    var aim = w.plan?['goal'] as String? ?? goal;
+    var aim = w.plan?['goal'] as String? ?? '';
     String pasted = '';
     XFile? file;
     bool keepExcerpt = false;
@@ -450,7 +462,7 @@ class _TrailState extends State<Trail> {
       ),
     );
     if (confirmed != true || !mounted || id != w.node) return;
-    goal = aim;
+    final goal = aim;
     final tracker = w;
     String searchStatus = '';
     final client = HttpClient()
@@ -498,7 +510,7 @@ class _TrailState extends State<Trail> {
           try {
             sources.addAll(
               await (search = CourseSearch()).collect(topic, book, (label) {
-                if (mounted) tracker.progress(client, label);
+                if (mounted && http == client) tracker.progress(client, label);
               }),
             );
           } catch (e) {
@@ -531,7 +543,7 @@ class _TrailState extends State<Trail> {
           throw const FormatException('未查到能核对书名与章节的教材。请补充作者版本、粘贴目录或选择教材文件。');
         }
       }
-      if (!mounted || id != tracker.node) return;
+      if (!mounted || http != client || id != tracker.node) return;
       if (book.isNotEmpty || pasted.isNotEmpty || local != null) {
         tracker.progress(client, '导师正在阅读教材并核对章节…');
         final chapters = await readIndex(
@@ -546,13 +558,13 @@ class _TrailState extends State<Trail> {
         };
         material['覆盖全部'] = full;
       }
-      if (!mounted || id != tracker.node) return;
+      if (!mounted || http != client || id != tracker.node) return;
       material['检索来源'] = [
         for (final (i, s) in sources.indexed) {'编号': i + 1, ...s},
       ];
       tracker.progress(client, '正在编排学习阶段、阅读材料和练习…');
       final steps = await generate(widget.config, client, planning, material);
-      if (!mounted || id != w.node) return;
+      if (!mounted || http != client || id != w.node) return;
       w.replacePlan(id, {
         'id': DateTime.now().microsecondsSinceEpoch.toString(),
         'goal': goal,
@@ -588,12 +600,15 @@ class _TrailState extends State<Trail> {
       });
       w.save();
     } catch (e) {
+      if (!mounted || http != client || id != w.node) return;
       error = e is FormatException ? e.message : '生成失败，请检查模型服务。';
     } finally {
-      tracker.progress(client);
-      search = null;
       client.close(force: true);
-      if (mounted) setState(() => http = null);
+      if (mounted && http == client) {
+        tracker.progress(client);
+        search = null;
+        setState(() => http = null);
+      }
     }
   }
 
@@ -848,6 +863,12 @@ class _TrailState extends State<Trail> {
                       : '重新规划',
                 ),
               ),
+              if (http != null)
+                TextButton.icon(
+                  onPressed: stopPlanning,
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  label: const Text('停止规划'),
+                ),
               if (error != '') Text(error),
               sub('可以指定教材、学习目的和时间。请以教材实际目录为准。'),
             ],

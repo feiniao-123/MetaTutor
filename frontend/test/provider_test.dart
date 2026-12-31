@@ -19,6 +19,39 @@ void main() {
       '/v1/chat/completions',
     );
   });
+  for (final (suffix, success) in [
+    ('', false),
+    ('data: {"choices":[{"finish_reason":"length"}]}\n\n', false),
+    ('data: {"choices":[{"finish_reason":"stop"}]}\n\n', true),
+  ]) {
+    test('截断检测及兼容结束标记 $suffix', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = HttpClient();
+      addTearDown(() async {
+        client.close(force: true);
+        await server.close(force: true);
+      });
+      final c = ProviderConfig(
+        'http://127.0.0.1:${server.port}',
+        'test',
+        'dummy',
+      );
+      final reply = server.first.then((req) async {
+        await req.drain<void>();
+        req.response.write(
+          'data: {"choices":[{"delta":{"content":"half"}}]}\n\n$suffix',
+        );
+        await req.response.close();
+      });
+      final result = c.ask(client, [], 'topic').join();
+      if (success) {
+        expect(await result, 'half');
+      } else {
+        await expectLater(result, throwsFormatException);
+      }
+      await reply;
+    });
+  }
   for (final responses in [true, false]) {
     test('兼容中转接口 stream=$responses', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

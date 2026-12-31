@@ -47,9 +47,27 @@ void main() {
     expect(await l.send('compact', {'id': calculus}), isTrue, reason: l.error);
     expect(l.visible(derivative), isFalse);
     expect(l.nodes[derivative]!['status'], 'unseen');
+    final basis = teachingContext(l, calculus);
+    expect(basis['年级推定起点'], contains('导数'));
+    expect(basis['已验证起点'], isNot(contains('导数')));
     expect(l.visible(l.find('条件概率').first), isTrue);
     await l.send('review', {'id': derivative});
     expect(l.visible(derivative), isTrue);
+    expect(teachingContext(l, calculus)['年级推定起点'], isNot(contains('导数')));
+    await l.send('read', {
+      'chats': [
+        {
+          'id': 'pre',
+          'node': key,
+          'messages': [
+            {'role': 'user', 'content': '先算哪一步'},
+          ],
+        },
+      ],
+    });
+    expect(l.visible(key), isTrue);
+    await l.send('read', {'chats': []});
+    expect(l.visible(key), isFalse);
     l.showBasics = true;
     expect(l.visible(key), isTrue);
   }, skip: !Platform.isWindows);

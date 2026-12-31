@@ -42,6 +42,15 @@ Data contextFor(Workspace w, Library lib, String id) {
     '掌握状态': lib.standing(n).isNotEmpty
         ? lib.standing(n)
         : statuses[n['status']] ?? '待验证',
+    '前置知识（先补习疑点，不因图谱折叠默认掌握）': [
+      for (final key in lib.prerequisites(id).take(20))
+        [
+          lib.name(key),
+          lib.standing(lib.nodes[key]!).isNotEmpty
+              ? lib.standing(lib.nodes[key]!)
+              : statuses[lib.nodes[key]!['status']] ?? '待验证',
+        ],
+    ],
     '相关知识': [
       for (final e
           in lib.edges.where((e) => e['to'] == id || e['from'] == id).take(12))
@@ -183,8 +192,10 @@ Data teachingContext(
   Data? packet,
 }) {
   final known = <String>[], prior = <String>[], uncertain = <String>[];
+  final required = lib.prerequisites(id);
   final related = <String>{
     id,
+    ...required,
     for (final edge in lib.edges)
       if (edge['from'] == id)
         edge['to']
@@ -193,11 +204,13 @@ Data teachingContext(
   };
   final ordered = lib.nodes.entries.toList();
   for (final entry in [
-    ...ordered.where((e) => related.contains(e.key)),
+    for (final key in related)
+      if (lib.nodes.containsKey(key)) MapEntry(key, lib.nodes[key]!),
     ...ordered.where((e) => !related.contains(e.key)),
   ]) {
     final n = entry.value;
-    if (lib.space(entry.key) || (entry.key != id && lib.basic(entry.key))) {
+    if (lib.space(entry.key) ||
+        (!related.contains(entry.key) && lib.basic(entry.key))) {
       continue;
     }
     final name = n['name'] as String;
@@ -221,6 +234,7 @@ Data teachingContext(
       '检索到的前置': [for (final v in packet!['gaps'] as List) v[1]],
       '已核实的关联知识': [for (final v in packet['anchors'] as List) v[1]],
     },
+    '前置知识（从近到远，掌握状态以起点清单为准）': required.take(24).map(lib.name).toList(),
     '年级背景': lib.background,
     '已验证起点': known.take(100).toList(),
     '年级推定起点': prior.take(100).toList(),

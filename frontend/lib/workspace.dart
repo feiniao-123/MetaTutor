@@ -153,12 +153,66 @@ class Workspace extends ChangeNotifier {
     stages.length,
     (i) => i,
   ).firstWhere((i) => !done.contains(i), orElse: () => stages.length - 1);
+  // Reject incomplete nested data before building any page or rotating backups.
+  void _validateRecords() {
+    for (final p in [...plans.values, for (final v in versions.values) ...v]) {
+      final steps = List<Map<String, dynamic>>.from(p['steps']);
+      if (steps.isEmpty) throw const FormatException();
+      final index = p['index'];
+      if (index is! int || index < 0 || index >= steps.length) {
+        p['index'] = steps.indexWhere((s) => s['done'] != true);
+        if (p['index'] == -1) p['index'] = steps.length - 1;
+      }
+      for (final step in steps) {
+        if (step['minutes'] is! int ||
+            [
+              'phase',
+              'title',
+              'goal',
+              'reading',
+              'task',
+              'check',
+            ].any((k) => step[k] is! String)) {
+          throw const FormatException();
+        }
+      }
+    }
+    for (final q in quizzes) {
+      q.remove('inFlight');
+      final items = List<Map<String, dynamic>>.from(q['items']);
+      final picks = List<int>.from(q['picks']);
+      if (items.length != 10 || picks.length != 10) {
+        throw const FormatException();
+      }
+      for (final (i, item) in items.indexed) {
+        final answer = item['answer'];
+        if (item['question'] is! String ||
+            item['explanation'] is! String ||
+            List<String>.from(item['options']).length != 4 ||
+            answer is! int ||
+            answer < 0 ||
+            answer > 3 ||
+            picks[i] < (q['score'] == null ? -1 : 0) ||
+            picks[i] > 3) {
+          throw const FormatException();
+        }
+      }
+    }
+  }
+
   void load() {
     final f = file;
     if (f == null) return;
     try {
-      if (!f.existsSync() && File('${f.path}.bak').existsSync()) {
-        File('${f.path}.bak').renameSync(f.path);
+      if (!f.existsSync()) {
+        final next = File('${f.path}.new'), prev = File('${f.path}.bak');
+        if (next.existsSync() && !(Workspace(next)..load()).blocked) {
+          next.renameSync(f.path);
+        } else if (prev.existsSync()) {
+          prev.copySync(f.path);
+        } else if (next.existsSync()) {
+          throw const FormatException();
+        }
       }
       if (!f.existsSync()) return;
       final d = jsonDecode(f.readAsStringSync()) as Map;
@@ -180,6 +234,7 @@ class Workspace extends ChangeNotifier {
       mcpArgs = d['mcpArgs'] ?? '[]';
       checks.addAll(List<String>.from(d['checks'] ?? []));
       quizzes.addAll(List<Map<String, dynamic>>.from(d['quizzes'] ?? []));
+      _validateRecords();
       final ids = List<int>.from(d['done']);
       if (ids.any((i) => i < 0 || i >= stages.length)) {
         throw const FormatException();
@@ -260,7 +315,8 @@ class Workspace extends ChangeNotifier {
 
   @override
   void dispose() {
-    _draft?.cancel();
+    if (_draft?.isActive == true) save();
+    jobs.dispose();
     super.dispose();
   }
 
