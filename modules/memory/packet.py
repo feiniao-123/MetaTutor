@@ -65,8 +65,9 @@ def packet(memory, user, target, query="", budget=800):
         for note in memory._visible(user, category):
             tokens = grams(note["body"])
             score = len(tokens & terms) / len(tokens | terms)
-            if note["source"] in linked or score:
-                ranked.append((note["source"] in linked, score, note["updated"],
+            direct = category == "material" and note["id"] == "node/" + target and note["source"] == "graph:" + target
+            if direct or note["source"] in linked or score:
+                ranked.append((direct or note["source"] in linked, score, note["updated"],
                                [category, note["source"], note["body"]]))
     used = set()
     for _, _, _, item in sorted(ranked, reverse=True):

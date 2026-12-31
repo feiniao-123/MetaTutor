@@ -10,8 +10,8 @@ def norm(s):
     return unicodedata.normalize("NFKC", s).casefold().strip()
 
 
-def load_catalog(rows):
-    cards, bridges, aliases = dict(CARDS), dict(BRIDGES), dict(ALIASES)
+def load_catalog(rows, *, defaults=True):
+    cards, bridges, aliases = (dict(CARDS), dict(BRIDGES), dict(ALIASES)) if defaults else ({}, {}, {})
     for row in rows:
         key = row["id"]
         if not re.fullmatch("[a-z][a-z0-9]{0,47}", key) or key in cards:
@@ -50,9 +50,24 @@ def load_catalog(rows):
     return cards, bridges, aliases
 
 
+def desktop_catalog(graph):
+    """A desktop library owns its complete catalog. Validate before publishing."""
+    rows = []
+    for key, node in graph["nodes"].items():
+        parents, bridges = [], []
+        for edge in graph["edges"]:
+            if edge["to"] == key:
+                (parents if edge["type"] == "requires" else bridges).append(edge["from"])
+        rows.append(dict(id=key, name=node["name"], aliases=node["aliases"],
+                         requires=[parents] if parents else [], bridges=bridges))
+    return load_catalog(rows, defaults=False)
+
+
 class Graph:
     def extend(self, rows):
         """Install reviewed, shared catalog additions in a single transaction."""
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='desktop_graph'").fetchone():
+            raise ValueError("个人图谱请通过图谱编辑接口添加节点")
         encoded = [json.dumps(r, ensure_ascii=False) for r in rows]
         with self.db:
             self.db.executemany("INSERT INTO catalog(payload) VALUES (?)", [(s,) for s in encoded])
@@ -60,6 +75,10 @@ class Graph:
         self.cards, self.bridges, self.aliases = catalog
 
     def _load(self):
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_graph'").fetchone():
+            row = self.db.execute("SELECT body FROM desktop_graph WHERE id=1").fetchone()
+            if row:
+                return desktop_catalog(json.loads(row[0]))
         return load_catalog(json.loads(r[0]) for r in self.db.execute("SELECT payload FROM catalog"))
 
     def boundary(self, user, target, limit=4, *, explain=False):
