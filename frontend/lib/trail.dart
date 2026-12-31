@@ -325,9 +325,10 @@ class _TrailState extends State<Trail> {
     final id = lib.focus!;
     var book = w.plan?['book'] as String? ?? '';
     var schedule = w.plan?['schedule'] as String? ?? '';
-    var aim = goal;
+    var aim = w.plan?['goal'] as String? ?? goal;
     String pasted = '';
     XFile? file;
+    bool keepExcerpt = false;
     bool full = w.plan?['full'] ?? true;
     var online = w.webSearch;
     final topic = lib.topic;
@@ -357,7 +358,7 @@ class _TrailState extends State<Trail> {
                   TextFormField(
                     initialValue: book,
                     decoration: const InputDecoration(labelText: '教材、作者与版本'),
-                    onChanged: (v) => book = v.trim(),
+                    onChanged: (v) => change(() => book = v.trim()),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -369,6 +370,10 @@ class _TrailState extends State<Trail> {
                     maxLength: 40000,
                     onChanged: (v) => pasted = v.trim(),
                   ),
+                  if (catalogRecord(book) != null &&
+                      pasted.isEmpty &&
+                      file == null)
+                    sub('可用备用资料 · 李艳华、王新顺《大学物理教程（下册）》第 2 版章目，无正文。需要其他版次请填写版本。'),
                   Wrap(
                     children: [
                       TextButton.icon(
@@ -396,8 +401,15 @@ class _TrailState extends State<Trail> {
                   sub('优先使用粘贴内容，其次使用文件。生成时目录和节选会发送到你配置的模型，文件不发给搜索服务。扫描版请粘贴目录。'),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('覆盖教材全部章节'),
-                    subtitle: sub('取消后由导师根据目标选章'),
+                    title: const Text('本机保存按章节选，供出题使用'),
+                    subtitle: sub('每章最多 900 字。出题时会将该章节选发给当前模型。'),
+                    value: keepExcerpt,
+                    onChanged: (v) => change(() => keepExcerpt = v!),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('覆盖所提供目录中的全部章节'),
+                    subtitle: sub('取消可按目标选章或使用不连续的节选'),
                     value: full,
                     onChanged: (v) => change(() => full = v!),
                   ),
@@ -418,7 +430,7 @@ class _TrailState extends State<Trail> {
                         : null,
                   ),
                   sub(
-                    '模型会使用当前节点的笔记摘录与近期问答。${w.plan == null ? "" : "生成成功后会替换现有路径，保留已交卷的成绩。"}',
+                    '模型会使用当前节点的笔记摘录、近期问答与练习。${w.plan == null ? "" : "原路径和进度将归档，可随时恢复。"}',
                   ),
                 ],
               ),
@@ -440,6 +452,7 @@ class _TrailState extends State<Trail> {
     if (confirmed != true || !mounted || id != w.node) return;
     goal = aim;
     final tracker = w;
+    String searchStatus = '';
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
     setState(() {
@@ -490,6 +503,10 @@ class _TrailState extends State<Trail> {
             );
           } catch (e) {
             if (book.isEmpty) rethrow;
+            searchStatus = e is FormatException ? e.message : '未能连接教材检索服务';
+            if (cached == null) {
+              throw FormatException('$searchStatus。请稍后重试，或粘贴目录、选择本地教材。');
+            }
           }
         }
         if (cached != null &&
@@ -502,6 +519,10 @@ class _TrailState extends State<Trail> {
                           compactBook(sources.first['excerpt'])
                               .contains(compactBook(h)),
                     ))) {
+          if (searchStatus.isEmpty) {
+            searchStatus = online ? '网页目录不完整或无匹配' : '联网检索已关闭';
+          }
+          searchStatus += '。本次使用第 2 版章目缓存，无教材正文。';
           sources
             ..clear()
             ..add(cached);
@@ -518,6 +539,7 @@ class _TrailState extends State<Trail> {
           client,
           sources.first,
           book,
+          full: full,
         );
         material['章节表'] = <String, String>{
           for (final (i, h) in chapters.indexed) '${i + 1}': h,
@@ -531,12 +553,18 @@ class _TrailState extends State<Trail> {
       tracker.progress(client, '正在编排学习阶段、阅读材料和练习…');
       final steps = await generate(widget.config, client, planning, material);
       if (!mounted || id != w.node) return;
-      w.plans[id] = {
+      w.replacePlan(id, {
         'id': DateTime.now().microsecondsSinceEpoch.toString(),
         'goal': goal,
         'book': book,
         'schedule': schedule,
         'full': full,
+        'searchStatus': searchStatus,
+        if (keepExcerpt && material['章节表'] != null)
+          'excerpts': sectionEvidence(
+            sources.first['excerpt'],
+            (material['章节表'] as Map<String, String>).values,
+          ),
         'sources': [
           for (final s in sources) {...s}..remove('excerpt'),
         ],
@@ -557,7 +585,7 @@ class _TrailState extends State<Trail> {
                 field: s[field],
             },
         ],
-      };
+      });
       w.save();
     } catch (e) {
       error = e is FormatException ? e.message : '生成失败，请检查模型服务。';
@@ -722,6 +750,13 @@ class _TrailState extends State<Trail> {
                 if ((step['source'] ?? 0) > 0 &&
                     step['source'] <= sources.length)
                   sourceLink(context, sources[step['source'] - 1]),
+                if (plan?['excerpts']?[step['reading']] != null)
+                  ExpansionTile(
+                    title: const Text('查看本章资料节选'),
+                    children: [
+                      SelectableText(plan!['excerpts'][step['reading']]),
+                    ],
+                  ),
                 const SizedBox(height: 18),
                 Wrap(
                   spacing: 10,
@@ -761,6 +796,32 @@ class _TrailState extends State<Trail> {
               if (plan != null)
                 sub(
                   '${phases.length} 个阶段 · ${steps.length} 节 · 共 ${steps.fold<int>(0, (n, s) => n + (s["minutes"] as int))} 分钟',
+                ),
+              if (plan != null && (plan['searchStatus'] ?? '') != '')
+                sub(plan['searchStatus']),
+              if (plan != null && w.archived(w.node!).isNotEmpty)
+                ExpansionTile(
+                  title: const Text('历史路径 · 可恢复进度'),
+                  children: [
+                    for (final old in w.archived(w.node!))
+                      ListTile(
+                        title: Text(
+                          old['book'] == '' ? old['goal'] : old['book'],
+                        ),
+                        subtitle: Text(
+                          '已完成 ${(old["steps"] as List).where((s) => s["done"] == true).length} / ${old["steps"].length} 节',
+                        ),
+                        trailing: TextButton(
+                          onPressed: http != null
+                              ? null
+                              : () {
+                                  w.replacePlan(w.node!, old);
+                                  w.save();
+                                },
+                          child: const Text('切换到此版'),
+                        ),
+                      ),
+                  ],
                 ),
               if (plan != null && sources.isEmpty) sub('本次规划仅使用本地学习背景与模型知识'),
               if (sources.isNotEmpty)

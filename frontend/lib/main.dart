@@ -32,6 +32,7 @@ part 'mentor.dart';
 part 'teaching_text.dart';
 part 'research.dart';
 part 'exam.dart';
+part 'review.dart';
 part 'integrations.dart';
 part 'setup.dart';
 part 'preferences.dart';
@@ -164,7 +165,41 @@ class _GateState extends State<Gate> {
   }
 
   @override
-  Widget build(BuildContext context) => config == null
+  Widget build(BuildContext context) => widget.w.blocked
+      ? Scaffold(
+          body: Center(
+            child: ListenableBuilder(
+              listenable: widget.w,
+              builder: (_, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  title('学习记录读取失败，保存已暂停'),
+                  SelectableText(widget.w.error),
+                  for (final backup in [false, true])
+                    TextButton(
+                      onPressed: () {
+                        final recovered = widget.w.recover(backup: backup);
+                        if (recovered != null) {
+                          runApp(
+                            KeyedSubtree(
+                              key: UniqueKey(),
+                              child: MainApp(
+                                recovered,
+                                config: config,
+                                failed: widget.failed,
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      child: Text(backup ? '从上次备份恢复并留存损坏文件' : '重新读取'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        )
+      : config == null
       ? AccessPage(commit, failed: widget.failed)
       : !years.containsKey(widget.w.grade)
       ? GradePage((y) {
@@ -213,7 +248,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void changed() {
     if (!lib.nodes.containsKey(lib.focus)) return;
     final id = lib.focus!;
-    bool dirty = false;
+    bool dirty = w.reconcile(lib.nodes);
     for (final c in w.chats) {
       if (!lib.nodes.containsKey(c['node'])) {
         c['node'] =
@@ -254,6 +289,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     listenable: Listenable.merge([w, lib]),
     builder: (context, _) => LayoutBuilder(
       builder: (context, c) {
+        lib.pinned = {
+          ...w.plans.keys,
+          for (final r in [...w.chats, ...w.quizzes])
+            if (r['node'] is String &&
+                (r['items'] != null ||
+                    r['draft'] != '' ||
+                    (r['messages'] as List).isNotEmpty))
+              r['node'],
+        };
         final compact = c.maxWidth < 900;
         final narrow = c.maxWidth < 650;
         return Scaffold(

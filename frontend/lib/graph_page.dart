@@ -384,6 +384,9 @@ class _GraphPageState extends State<GraphPage> {
                 },
               ),
           if (n['year'] != null) sub('课程年级 · ${n["year"]}'),
+          if (n['details'] != null) sub('相关细项 · ${n["details"].join("、")}'),
+          if (n['coveredBy'] != null)
+            sub('已归入「${lib.name(n["coveredBy"])}」的基础知识。标记补习可以恢复常显。'),
           if (!lib.space(id))
             TextButton.icon(
               icon: Icon(
@@ -579,6 +582,17 @@ class _GraphPageState extends State<GraphPage> {
               Icons.school_outlined,
               lib.nodes[key]!['review'] == true ? '取消补习标记' : '标记补习',
             ),
+          if (lib.nodes[key]!['compact'] == true ||
+              lib.edges.any(
+                (e) =>
+                    e['to'] == key &&
+                    (e['reason'] == '递进知识' || e['type'] == 'requires'),
+              ))
+            action(
+              'compact',
+              Icons.layers_outlined,
+              lib.nodes[key]!['compact'] == true ? '取消主动收起' : '已学会，收起闲置前置',
+            ),
           if (lib.nodes.length > 1)
             action('link', Icons.arrow_outward, '指向其他节点'),
           if (lib.nodes[key]!['folded'] ||
@@ -611,7 +625,10 @@ class _GraphPageState extends State<GraphPage> {
       await findNode();
     } else if (op == 'details') {
       await inspect(key!);
-    } else if (op == 'read' || op == 'fold' || op == 'review') {
+    } else if (op == 'read' ||
+        op == 'fold' ||
+        op == 'review' ||
+        op == 'compact') {
       await lib.send(op, {'id': key});
     } else {
       await form(op);
@@ -1123,7 +1140,7 @@ class _GraphPageState extends State<GraphPage> {
                               ? '请选择连线目标'
                               : overview
                               ? '拖动旋转 · 滚轮缩放 · 点击进入空间'
-                              : '拖空白平移 · 滚轮缩放 · 点右上方关系图标查看全部关联',
+                              : '显示 ${displayed.length} / ${edges.length} 条关系 · 滚轮缩放 · 右上角查看全部关联',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: style(12, mint),

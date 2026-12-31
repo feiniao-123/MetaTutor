@@ -41,6 +41,15 @@ void main() {
     expect(l.standing(l.nodes[key]!), '需要补习');
     await l.send('review', {'id': key});
     expect(l.visible(key), isFalse);
+    final derivative = l.nodes.keys.singleWhere((k) => l.name(k) == '导数');
+    final calculus = l.nodes.keys.singleWhere((k) => l.name(k) == '微积分');
+    expect(l.visible(derivative), isTrue);
+    expect(await l.send('compact', {'id': calculus}), isTrue, reason: l.error);
+    expect(l.visible(derivative), isFalse);
+    expect(l.nodes[derivative]!['status'], 'unseen');
+    expect(l.visible(l.find('条件概率').first), isTrue);
+    await l.send('review', {'id': derivative});
+    expect(l.visible(derivative), isTrue);
     l.showBasics = true;
     expect(l.visible(key), isTrue);
   }, skip: !Platform.isWindows);

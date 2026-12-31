@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -59,6 +60,58 @@ class Workspace extends ChangeNotifier {
   final chats = <Map<String, dynamic>>[];
   String? active, grade, node;
   final plans = <String, dynamic>{};
+  final versions = <String, List<Map<String, dynamic>>>{};
+  List<Map<String, dynamic>> archived(String id) => versions[id] ?? [];
+  void replacePlan(String id, Map<String, dynamic> next) {
+    final history = versions.putIfAbsent(id, () => []);
+    history.removeWhere((p) => p['id'] == next['id']);
+    final current = plans[id];
+    if (current != null && current['id'] != next['id']) {
+      history.insert(0, current);
+    }
+    plans[id] = next;
+  }
+
+  // Keep the source node of each record so undo can restore both histories.
+  bool reconcile(Map<String, Map<String, dynamic>> nodes) {
+    final redirect = <String, String>{
+      for (final e in nodes.entries)
+        for (final a in e.value['aliases'] ?? [])
+          if (!nodes.containsKey(a)) a: e.key,
+    };
+    bool dirty = false;
+    for (final r in [...quizzes, ...chats]) {
+      final origin = r['originNode'] ?? r['node'];
+      final target = redirect[origin] ?? origin;
+      if (origin != null && nodes.containsKey(target) && target != r['node']) {
+        r['originNode'] = origin;
+        r['node'] = target;
+        dirty = true;
+      }
+    }
+    for (final id in plans.keys.toList()) {
+      for (final p in [plans[id], ...archived(id)]) {
+        final origin = p['originNode'] ?? id;
+        final target = redirect[origin] ?? origin;
+        if (id == target || !nodes.containsKey(target)) continue;
+        dirty = true;
+        p['originNode'] = origin;
+        if (plans[id] == p) {
+          plans.remove(id);
+          if (archived(id).isNotEmpty) plans[id] = archived(id).removeAt(0);
+        } else {
+          archived(id).remove(p);
+        }
+        if (plans[target] == null) {
+          plans[target] = p;
+        } else {
+          versions.putIfAbsent(target, () => []).add(p);
+        }
+      }
+    }
+    return dirty;
+  }
+
   Map<String, dynamic>? get plan => plans[node];
   Map<String, dynamic>? get step =>
       plan == null ? null : plan!['steps'][plan!['index']];
@@ -71,6 +124,7 @@ class Workspace extends ChangeNotifier {
         newChat(0);
   }
 
+  bool reviewAnswers = true;
   bool showBasics = false,
       detect = true,
       webSearch = true,
@@ -110,6 +164,7 @@ class Workspace extends ChangeNotifier {
       final d = jsonDecode(f.readAsStringSync()) as Map;
       final prefs = d['preferences'] ?? {};
       showBasics = prefs['basics'] == true;
+      reviewAnswers = prefs['reviewAnswers'] != false;
       detect = prefs['detect'] != false;
       enterSend = prefs['enter'] != false;
       webSearch = prefs['exa'] != false;
@@ -118,6 +173,9 @@ class Workspace extends ChangeNotifier {
       grade = d['grade'];
       node = d['node'];
       plans.addAll(d['plans'] ?? {});
+      for (final entry in (d['versions'] as Map? ?? {}).entries) {
+        versions[entry.key] = List<Map<String, dynamic>>.from(entry.value);
+      }
       mcpPath = d['mcpPath'] ?? '';
       mcpArgs = d['mcpArgs'] ?? '[]';
       checks.addAll(List<String>.from(d['checks'] ?? []));
@@ -167,14 +225,54 @@ class Workspace extends ChangeNotifier {
     }
   }
 
+  bool get blocked => _blocked;
+  Workspace? recover({required bool backup}) {
+    final f = file!;
+    try {
+      final source = backup ? File('${f.path}.bak') : f;
+      if (!source.existsSync()) throw const FormatException();
+      final copy = Workspace(source)..load();
+      if (copy.blocked) throw const FormatException();
+      if (backup) {
+        if (f.existsSync()) {
+          f.copySync(
+            '${f.path}.damaged-${DateTime.now().microsecondsSinceEpoch}',
+          );
+        }
+        source.copySync(f.path);
+      }
+      final restored = Workspace(f)..load();
+      if (restored.blocked) throw const FormatException();
+      return restored;
+    } catch (_) {
+      error = '未找到可用的记录或备份，请检查 ${f.path}';
+      notifyListeners();
+      return null;
+    }
+  }
+
   bool _blocked = false;
+  Timer? _draft;
+  void saveDraft() {
+    _draft?.cancel();
+    _draft = Timer(const Duration(milliseconds: 350), save);
+  }
+
+  @override
+  void dispose() {
+    _draft?.cancel();
+    super.dispose();
+  }
+
   void save() {
+    _draft?.cancel();
     final f = file;
     if (f != null && !_blocked) {
       try {
         final text = jsonEncode({
           'preferences': {
             'basics': showBasics,
+            'reviewAnswers': reviewAnswers,
             'detect': detect,
             'enter': enterSend,
             'exa': webSearch,
@@ -184,6 +282,7 @@ class Workspace extends ChangeNotifier {
           'grade': grade,
           'node': node,
           'plans': plans,
+          'versions': versions,
           'checks': checks.toList(),
           'quizzes': quizzes,
           'mcpPath': mcpPath,

@@ -7,6 +7,47 @@ import 'package:metatutor/library.dart';
 import 'package:metatutor/tools.dart';
 
 void main() {
+  test('逐年检查候选清单、搜索细项与新生入口', () async {
+    for (final grade in years.keys) {
+      final dir = Directory.systemTemp.createTempSync('mt_seeds');
+      try {
+        final l = Library(
+          (r) => bridge(
+            r,
+            helper: File('../dist/graph_bridge/graph_bridge.exe').absolute,
+            profile: dir.path,
+          ),
+        );
+        expect(
+          await l.send('read', {'grade': grade, 'seeds': seeds(grade)}),
+          isTrue,
+          reason: '$grade ${l.error}',
+        );
+        expect(l.nodes[l.focus]!['year'], grade);
+        expect(
+          l.nodes.values
+              .where((v) => v['year'] != null)
+              .map((v) => v['year'])
+              .toSet(),
+          seeds(grade).keys.toSet(),
+        );
+        expect(l.nodes.values.every((n) => n['status'] == 'unseen'), isTrue);
+        if (grade == '一年级') {
+          expect(l.find('微积分'), isEmpty);
+          expect(l.find('卡尔曼滤波'), isEmpty);
+          expect(l.name(l.find('凑十法').single), '20以内加减法');
+        }
+        if (grade == '研三') {
+          expect(
+            l.nodes.values.where((n) => n['origin'] == '年级'),
+            hasLength(223),
+          );
+        }
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+  }, skip: !Platform.isWindows);
   test('年级模板、问答提取、重复同步、节点与对话删除', () async {
     final dir = Directory.systemTemp.createTempSync('learn_test');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -50,7 +91,8 @@ void main() {
       reason: l.error,
     );
     expect(l.parent(l.find('频谱').single), l.parent('kf'));
-    expect(l.find('傅里叶变换'), isEmpty);
+    expect(l.nodes.values.any((n) => n['name'] == '傅里叶变换'), isFalse);
+    expect(l.name(l.find('傅里叶变换').single), '信号与系统');
     final rev = l.data['rev'];
     await l.send('read', snap);
     expect(l.data['rev'], rev);

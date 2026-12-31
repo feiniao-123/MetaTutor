@@ -35,6 +35,11 @@ class Tutor extends ProviderConfig {
             },
         ],
       });
+    } else if (topic.contains('盲审试卷')) {
+      final items = jsonDecode(sent) as List;
+      yield jsonEncode({
+        'answers': [for (final q in items) (q['options'] as List).indexOf('甲')],
+      });
     } else if (topic.contains('命题和审题')) {
       yield jsonEncode({
         'items': [
@@ -196,6 +201,8 @@ void main() {
     await tap('统一交卷 · 10 / 10');
     await tap('交卷');
     expect(w.quizzes.single['score'], isNotNull);
+    expect(request!['op'], 'grade');
+    expect(recentPractice(w, w.node!), isNotEmpty);
     await tap('知识图谱');
     final a = t.getCenter(find.text('甲节点')) - const Offset(0, 44);
     final b = t.getCenter(find.text('乙节点')) - const Offset(0, 44);

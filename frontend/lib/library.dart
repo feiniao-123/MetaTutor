@@ -37,9 +37,11 @@ class Library extends ChangeNotifier {
   String? missing;
   String? focus;
   bool showBasics = false;
+  Set<String> pinned = {};
   bool basic(String id) {
     final n = nodes[id]!;
-    return n['foundation'] == true &&
+    return (n['foundation'] == true || n['coveredBy'] != null) &&
+        !pinned.contains(id) &&
         n['review'] != true &&
         n['status'] == 'unseen' &&
         n['note'] == '' &&
@@ -49,6 +51,11 @@ class Library extends ChangeNotifier {
   bool visible(String id) => id == focus || showBasics || !basic(id);
   String standing(Data n) => n['review'] == true
       ? '需要补习'
+      : n['status'] == 'unseen' &&
+            n['level'] != null &&
+            n['level'] >= 12 &&
+            n['level'] < (data['gradeLevel'] ?? 0)
+      ? '专业课参考'
       : n['status'] == 'unseen' && n['prior'] == true
       ? '推定已学'
       : n['status'] == 'unseen' &&
@@ -118,16 +125,17 @@ class Library extends ChangeNotifier {
             k,
             nodes[k]!['name'],
             ...nodes[k]!['aliases'],
+            ...?nodes[k]!['details'],
           ].any((v) => v.toString().toLowerCase().contains(q)),
         )
         .toList();
   }
 
-  Future<void> sync(List<Data> chats) async {
+  Future<void> sync(List<Data> chats, {bool partial = false}) async {
     while (busy) {
       await Future<void>.delayed(const Duration(milliseconds: 80));
     }
-    await send('read', {'chats': chats});
+    await send('read', {'chats': chats, if (partial) 'partial': true});
   }
 
   Future<bool> send(String op, [Data args = const {}]) async {

@@ -178,7 +178,7 @@ class _NodeLayoutState extends State<NodeLayout> {
               onChanged: (v) => change(() => query = v),
               decoration: const InputDecoration(
                 isDense: true,
-                hintText: '查找节点',
+                hintText: '搜索节点或细项',
                 prefixIcon: Icon(Icons.search, size: 17),
               ),
             ),
@@ -295,6 +295,7 @@ class Desk extends StatelessWidget {
           r['node'] == id &&
           ((r['messages'] as List).isNotEmpty || r['draft'] != ''),
     );
+    final practice = recentPractice(w, id);
     final step = w.step;
     final children = lib.children(id).where(lib.visible).toList();
     return ListView(
@@ -313,6 +314,10 @@ class Desk extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Text(lib.topic, style: style(27, ink, bold)),
+              if (n['details'] != null)
+                sub('课程参考 · ${n["year"]}　${n["details"].join("、")}'),
+              if (n['coveredBy'] != null)
+                sub('已归入「${lib.name(n["coveredBy"])}」的前置知识，可随时标记补习。'),
               if (n['note'] != '') SelectableText(n['note']),
               const SizedBox(height: 18),
               Wrap(
@@ -339,6 +344,37 @@ class Desk extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 14),
+        if (practice.isNotEmpty) ...[
+          panel(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                title('最近练习'),
+                for (final paper in practice)
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text('${paper["小节"]} · ${paper["得分"]} 分'),
+                    subtitle: sub(
+                      (paper['错题'] as List).isEmpty
+                          ? '本次全部答对，建议换个情境复测'
+                          : '复盘误选 · 最多展示三道',
+                    ),
+                    children: [
+                      for (final q in paper['错题'])
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: TeachingText(q['题目']),
+                          subtitle: TeachingText(
+                            '你的选择：${q["误选"]}\n参考答案：${q["参考"]}',
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
         if (children.isNotEmpty) ...[
           Wrap(
             spacing: 6,

@@ -22,11 +22,13 @@ class _ExamState extends State<Exam> {
 
   Future<void> start() async {
     final id = w.node!, plan = w.plan!, index = plan['index'];
-    final previous = attempts.firstOrNull;
+    final previous = attempts.where((p) => p['withdrawn'] != true).firstOrNull;
     final material = {
       ...contextFor(w, widget.lib, id),
       '目标': plan['goal'],
       '本节': w.step,
+      if (plan['excerpts']?[w.step!['reading']] != null)
+        '本章原文节选': plan['excerpts'][w.step!['reading']],
       if (previous != null)
         '上一份题目与作答结果，避免重复': [
           for (final (i, q) in (previous['items'] as List).indexed)
@@ -50,6 +52,7 @@ class _ExamState extends State<Exam> {
       );
       if (!mounted || w.node != id || w.plan != plan) return;
       w.quizzes.insert(0, {
+        'attempt': DateTime.now().microsecondsSinceEpoch.toString(),
         'node': id,
         'plan': plan['id'],
         'index': index,
@@ -73,6 +76,59 @@ class _ExamState extends State<Exam> {
         r['plan'] == w.plan?['id'] &&
         r['index'] == w.plan?['index'],
   );
+  bool syncing = false;
+  Future<void> syncPaper(Data paper, {bool withdraw = false}) async {
+    if (syncing) return;
+    final workspace = w;
+    final library = widget.lib;
+    setState(() => syncing = true);
+    final ok = await library.send(withdraw ? 'withdrawGrade' : 'grade', {
+      'id': paper['node'],
+      'attempt': paper['attempt'],
+      'score': paper['score'],
+    });
+    if (ok) {
+      paper['synced'] = true;
+      if (withdraw) paper['withdrawn'] = true;
+      workspace.save();
+    }
+    if (mounted) {
+      setState(() {
+        syncing = false;
+        error = ok ? '' : '记忆同步失败，请稍后重试。';
+      });
+    }
+  }
+
+  Widget syncStatus(Data paper) {
+    if (paper['attempt'] == null) return sub('历史试卷 · 未写入掌握记录');
+    if (paper['withdrawn'] == true) return sub('已撤销，保留原卷供查阅');
+    final saved = paper['synced'] == true;
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        sub(saved ? '已写入节点学习记录' : '记忆待同步'),
+        TextButton(
+          onPressed: syncing || widget.lib.busy
+              ? null
+              : () async {
+                  if (saved &&
+                      !await confirmText(
+                        context,
+                        '撤销本卷的学习记录？',
+                        '保留原卷和分数，后续答疑和训练将不再引用本卷。',
+                        '撤销',
+                      )) {
+                    return;
+                  }
+                  if (mounted) await syncPaper(paper, withdraw: saved);
+                },
+          child: Text(saved ? '撤销记录' : '重试同步'),
+        ),
+      ],
+    );
+  }
+
   Widget question(Data paper, int i) {
     final q = paper['items'][i],
         picked = paper['picks'][i],
@@ -133,6 +189,11 @@ class _ExamState extends State<Exam> {
               tag('正确答案 ${"ABCD"[q["answer"]]}'),
               const SizedBox(height: 6),
               TeachingText(q['explanation']),
+              sub(switch (q['verification']) {
+                'local' => '数值已由程序验算',
+                'review' => '模型独立复答一致，仍可能有误',
+                _ => '历史题目 · 未复核',
+              }),
             ],
           ],
         ),
@@ -186,9 +247,10 @@ class _ExamState extends State<Exam> {
                         : '生成本节十道单选题',
                   ),
                 ),
-              if (sheet == null) sub('生成时将向当前模型发送本节目标、笔记摘录和近期问答。'),
+              if (sheet == null) sub('生成时发送本节目标、已保存的章节节选、笔记摘录、近期练习与问答。'),
+              if (sheet != null && submitted) syncStatus(sheet),
               if (error != '') Text(error, style: style(14, Colors.deepOrange)),
-              if (step != null) sub('题目和解析由模型生成，每题 10 分。成绩用于自查。'),
+              if (step != null) sub('每题 10 分。模型复答仍可能出错，争议试卷可撤销。'),
             ],
           ),
         ),
@@ -204,7 +266,7 @@ class _ExamState extends State<Exam> {
                         if (await confirmText(
                           context,
                           '确认交卷？',
-                          '交卷后不可修改，可查看全部答案和解析。',
+                          '交卷后保存本卷，错题将供后续答疑和复习使用。可撤销学习记录。',
                           '交卷',
                         )) {
                           sheet['score'] =
@@ -214,7 +276,10 @@ class _ExamState extends State<Exam> {
                                     i,
                               ].length *
                               10;
+                          sheet['submittedAt'] = DateTime.now()
+                              .toIso8601String();
                           w.save();
+                          await syncPaper(sheet);
                         }
                       },
                 child: Text('统一交卷 · $count / 10'),
@@ -227,7 +292,10 @@ class _ExamState extends State<Exam> {
         ))
           ExpansionTile(
             title: Text('${old["title"]} · ${old["score"]} 分'),
-            children: [for (int i = 0; i < 10; i++) question(old, i)],
+            children: [
+              syncStatus(old),
+              for (int i = 0; i < 10; i++) question(old, i),
+            ],
           ),
       ],
     );

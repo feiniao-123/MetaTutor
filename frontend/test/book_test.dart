@@ -42,6 +42,38 @@ class Reader extends ProviderConfig {
 }
 
 void main() {
+  test('完整模式拒绝断章、标题截短；允许明确选学节选', () {
+    const text = '第13章 气体动理论\n第15章 热力学第二定律';
+    final obj = {'chapters': text.split('\n')};
+    expect(() => checkIndex(obj, text), throwsFormatException);
+    expect(
+      () => checkIndex(
+        {
+          'chapters': ['第13章 气', '第15章 热'],
+        },
+        text,
+        full: false,
+      ),
+      throwsFormatException,
+    );
+    expect(checkIndex(obj, text, full: false), hasLength(2));
+  });
+  test('算术验算拦截错误答案和等值选项', () {
+    final q = {
+      'question': '2+1=?',
+      'answer': 0,
+      'options': ['3', '4', '5', '6'],
+    };
+    expect(verifyArithmetic(q), isTrue);
+    expect(() => verifyArithmetic({...q, 'answer': 1}), throwsFormatException);
+    expect(
+      () => verifyArithmetic({
+        ...q,
+        'options': ['3', '3.0', '4', '5'],
+      }),
+      throwsFormatException,
+    );
+  });
   test('模型两次看到教材，漏章需重新规划，路径绑定原书章名', () async {
     final reader = Reader();
     final http = HttpClient();

@@ -212,6 +212,12 @@ class _PreferencesState extends State<Preferences> {
               widget.lib.showBasics = w.showBasics = v;
             }),
             setting(
+              '讲解复核',
+              '有前置讲解或较长回答时，再让当前模型检查陌生术语和逻辑跳跃。会增加一次调用。',
+              w.reviewAnswers,
+              (v) => w.reviewAnswers = v,
+            ),
+            setting(
               '答后识别新知识',
               '额外调用模型，发送本轮问答与知识目录，确认后加入图谱。',
               w.detect,
@@ -293,7 +299,7 @@ class _PreferencesState extends State<Preferences> {
           ]),
           card('数据如何使用', [
             sub(
-              '答疑会先将知识目录、学习状态和近期问答发给当前模型，编排必要的前置讲解。答后识别可在通用设置关闭。规划和出题使用当前节点的笔记摘录和近期问答，点击出题直接提交。',
+              '答疑会先将知识目录、学习状态和近期问答发给当前模型，编排必要的前置讲解。可在提问前预览或关闭本节点笔记摘录与近期练习的发送。答后识别可在通用设置关闭。规划和出题使用当前节点的笔记摘录、练习和近期问答，点击出题直接提交。',
             ),
             const SizedBox(height: 10),
             sub(

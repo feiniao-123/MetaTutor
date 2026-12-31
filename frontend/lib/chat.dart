@@ -26,6 +26,7 @@ class ChatState extends State<ChatPage> {
   String search = '';
   HttpClient? running;
   Data? pending;
+  bool personalize = true;
   bool sidebar = true, attach = false;
   @override
   void initState() {
@@ -123,7 +124,7 @@ class ChatState extends State<ChatPage> {
     ];
     if (accept) {
       final lib = widget.lib;
-      await lib.sync(w.chats);
+      await lib.sync([row], partial: true);
       if (!mounted || lib.error.isNotEmpty || !w.chats.contains(row)) return;
       if (!await lib.send('approve', {
         'id': row['node'],
@@ -216,6 +217,7 @@ class ChatState extends State<ChatPage> {
     final session = current;
 
     final tracker = w;
+    final useRecords = personalize;
     final subject = widget.lib.name(session['node']);
     final goal = w.step?['goal'] ?? '自由提问';
     final messages = session['messages'] as List;
@@ -261,7 +263,6 @@ class ChatState extends State<ChatPage> {
     w.chats.remove(session);
     w.chats.insert(0, session);
     w.save();
-    sync();
     bottom();
     try {
       final chosen = effectiveMode;
@@ -304,7 +305,34 @@ class ChatState extends State<ChatPage> {
       }
       if (!mounted || running != client) return;
       tracker.progress(client, '正在核对前置知识与讲解顺序…');
-      final basis = teachingContext(widget.lib, session['node']);
+      final lib = widget.lib;
+      Data? packet;
+      if (useRecords) {
+        try {
+          packet = await lib.invoke({
+            'op': 'preview',
+            'id': session['node'],
+            'rev': lib.data['rev'],
+          });
+        } catch (_) {
+          packet = null;
+        }
+      }
+      if (!mounted || running != client) return;
+      final basis = teachingContext(
+        lib,
+        session['node'],
+        workspace: useRecords ? w : null,
+        includeNote:
+            useRecords && messages[messages.length - 2]['note'] == null,
+        packet: packet,
+      );
+      if (useRecords) {
+        response['basis'] = {
+          for (final k in ['笔记摘录', '近期练习', '检索到的前置', '已核实的关联知识'])
+            if (basis[k] != null && basis[k].isNotEmpty) k: basis[k],
+        };
+      }
       final steps = await prepareTeaching(
         widget.config,
         client,
@@ -329,6 +357,33 @@ class ChatState extends State<ChatPage> {
         setState(() => response['content'] += piece);
         if (follows && current == session) bottom();
       }
+      final draft = response['content'] as String;
+      if (w.reviewAnswers &&
+          (steps.isNotEmpty || draft.length > 260) &&
+          chosen == '普通答疑') {
+        tracker.progress(client, '检查术语和讲解顺序…');
+        try {
+          final revision = await reviewExplanation(
+            widget.config,
+            client,
+            basis,
+            messages[messages.length - 2]['content'],
+            draft,
+          );
+          if (!mounted || running != client) return;
+          if (revision != null && revision.isNotEmpty) {
+            response['original'] = draft;
+            response['content'] = revision;
+          }
+          response['review'] = revision == null
+              ? '未复核，保留原答'
+              : revision.isEmpty
+              ? '已复核表达'
+              : '已调整讲解 · 查看原答';
+        } catch (_) {
+          response['review'] = '复核未完成，已保留原答';
+        }
+      }
     } catch (e) {
       if (mounted && running == client) {
         response['error'] = e is FormatException && e.source == null
@@ -343,7 +398,7 @@ class ChatState extends State<ChatPage> {
         running = null;
         pending = null;
         w.save();
-        sync();
+        if (w.error.isEmpty) widget.lib.sync([session], partial: true);
         if (w.detect && response['error'] == null) {
           await analyzeTurn(session, response);
         }
@@ -356,7 +411,7 @@ class ChatState extends State<ChatPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删除这段对话？'),
-        content: Text('${row["title"]}\n同时删除记忆库中的对话正文和关联练习，保留已建的知识节点。'),
+        content: Text('${row["title"]}\n删除记忆库中的对话正文。按学习节点保存的练习与已建知识点将保留。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -371,7 +426,7 @@ class ChatState extends State<ChatPage> {
     );
     if (yes != true || !mounted) return;
     w.chats.remove(row);
-    w.quizzes.removeWhere((q) => q['cid'] == row['id']);
+
     sync();
     if (row == current) {
       select(w.conversation(widget.node!));
@@ -487,12 +542,35 @@ class ChatState extends State<ChatPage> {
                     : 'MetaTutor · ${m["source"]} 搜索',
                 style: style(13, accent, bold),
               ),
+            if (m['basis'] != null && m['basis'].isNotEmpty)
+              Material(
+                color: Colors.transparent,
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text('本轮提供给导师的学习记录', style: style(12, accent)),
+                  children: [
+                    SelectableText(
+                      const JsonEncoder.withIndent('  ').convert(m['basis']),
+                    ),
+                  ],
+                ),
+              ),
             if (m['note'] != null) sub('已附本节笔记'),
             if (m['content'] != '')
               if (mine)
                 SelectableText(m['content'], style: style(15))
               else
                 TeachingText(m['content'], streaming: m == pending),
+            if (m['original'] != null)
+              Material(
+                color: Colors.transparent,
+                child: ExpansionTile(
+                  title: sub(m['review']),
+                  children: [TeachingText(m['original'])],
+                ),
+              )
+            else if (m['review'] != null)
+              sub(m['review']),
             if (m['analysis'] != null)
               TextButton(
                 onPressed: m['analysis'].contains('失败')
@@ -643,6 +721,44 @@ class ChatState extends State<ChatPage> {
                               ],
                             ),
                     ),
+                    if (note.isNotEmpty ||
+                        recentPractice(w, widget.node!).isNotEmpty)
+                      Material(
+                        color: Colors.transparent,
+                        child: CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: personalize,
+                          onChanged: running != null
+                              ? null
+                              : (v) => setState(() => personalize = v!),
+                          title: const Text('随问题发送本节点笔记摘录和近期练习'),
+                          secondary: IconButton(
+                            tooltip: '预览本次补充资料',
+                            icon: const Icon(Icons.visibility_outlined),
+                            onPressed: () => showDialog<void>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('本轮补充资料'),
+                                content: SingleChildScrollView(
+                                  child: SelectableText(
+                                    const JsonEncoder.withIndent('  ').convert({
+                                      '笔记': clipText(note, 800),
+                                      '练习': recentPractice(w, widget.node!),
+                                    }),
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text('关闭'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (attach && note.isNotEmpty)
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxHeight: 76),
@@ -674,7 +790,7 @@ class ChatState extends State<ChatPage> {
                               ),
                               onChanged: (s) {
                                 current['draft'] = s;
-                                w.save();
+                                w.saveDraft();
                               },
                             ),
                           ),

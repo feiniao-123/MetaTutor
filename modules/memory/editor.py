@@ -1,5 +1,5 @@
 """Local, single-owner graph editor. SQLite is canonical, Markdown is editable."""
-from modules.memory.learning import sync, approve
+from modules.memory.learning import sync, approve, project_coverage
 import copy
 import json
 import math
@@ -89,6 +89,10 @@ def edit(graph, req):
         position(node, req)
     elif op == "fold":
         node["folded"] = not node["folded"]
+    elif op == "compact":
+        if node.get("kind") == "space":
+            raise ValueError("请选择具体知识点")
+        node["compact"] = not node.get("compact", False)
     elif op == "review":
         if node.get("kind") == "space":
             raise ValueError("请在具体知识点上标记补习")
@@ -233,7 +237,17 @@ class Editor:
             rev = row["revision"] if row else 0
             if op != "read" and (not row or req["rev"] != rev):
                 raise ValueError("图谱已变化，请刷新后重试")
-            g = json.loads(row["body"]) if row else initial(self.mem, req.get("legacy", []))
+            if row:
+                g = json.loads(row["body"])
+            elif (req.get("grade") in {"一年级","二年级","三年级","四年级","五年级","六年级",
+                                       "七年级","八年级","九年级","高一","高二","高三"}
+                  and req.get("seeds") and not any(req.get("legacy", []))
+                  and not req.get("chats")
+                  and not self.db.execute("SELECT 1 FROM evidence LIMIT 1").fetchone()):
+                # A new school profile shouldn't start with the robotics demo.
+                g = dict(nodes={}, edges=[], tasks=[None]*len(TASKS))
+            else:
+                g = initial(self.mem, req.get("legacy", []))
             old = copy.deepcopy(g) if row else {"nodes":{}}
             backup = row["backup"] if row else None
             selected = None
@@ -269,7 +283,28 @@ class Editor:
             moved = []
             if op == "preview":
                 return json.loads(packet(self.mem, USER, req["id"], budget=2400))
-            if op == "undo":
+            if op in ("grade", "withdrawGrade"):
+                key, attempt = req["id"], req["attempt"]
+                if key not in g["nodes"] or not isinstance(attempt, str) or not attempt.isdigit() or len(attempt)>24:
+                    raise ValueError("无法定位作答记录")
+                source = "quiz/" + attempt
+                if op == "grade":
+                    score = req.get("score")
+                    if type(score) is not int or score not in range(0, 101, 10):
+                        raise ValueError("试卷分数无效")
+                    kind = "study" if score == 100 else "fail"
+                    # A paper is a diagnostic event, never proof of mastery.
+                    self.db.execute("""INSERT INTO evidence(user_id,skill,source,kind,at)
+                        VALUES (?,?,?,?,?) ON CONFLICT(user_id,skill,source) DO NOTHING""",
+                        (USER,key,source,kind,time.time()))
+                    if self.db.execute("SELECT kind FROM evidence WHERE user_id=? AND skill=? AND source=?",
+                                       (USER,key,source)).fetchone()[0] != kind:
+                        raise ValueError("重复试卷结果不一致")
+                else:
+                    self.db.execute("""INSERT OR IGNORE INTO withdrawn
+                        SELECT seq,?,? FROM evidence WHERE user_id=? AND skill=? AND source=?""",
+                        ("学生撤销试卷",time.time(),USER,key,source))
+            elif op == "undo":
                 if not backup:
                     raise ValueError("暂无备份")
                 snap = json.loads(backup)
@@ -310,4 +345,5 @@ class Editor:
             m.cards,m.bridges,m.aliases = desktop_catalog(g)
             for key,n in g["nodes"].items():
                 n.update(m.state(USER,key),history=m.history(USER,key))
+            project_coverage(g)
             return dict(**g,rev=rev,undo=bool(backup),selected=selected,folder=str(self.root))

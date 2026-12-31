@@ -55,10 +55,34 @@ String shortHeading(String name) => name
     )
     .trim();
 
-List<String> checkIndex(Data result, String original) {
+int? chapterNumber(String mark) {
+  final digits = mark.substring(1, mark.length - 1);
+  final n = int.tryParse(digits);
+  if (n != null) return n;
+  const units = '零一二三四五六七八九';
+  final parts = digits.split('十');
+  if (parts.length == 1) {
+    return units.contains(digits) ? units.indexOf(digits) : null;
+  }
+  if (parts.length != 2) return null;
+  final a = parts.first.isEmpty ? 1 : units.indexOf(parts.first);
+  final b = parts.last.isEmpty ? 0 : units.indexOf(parts.last);
+  return a < 0 || b < 0 ? null : 10 * a + b;
+}
+
+List<String> checkIndex(Data result, String original, {bool full = true}) {
   final raw = compactBook(original);
   final chapters = List<String>.from(result['chapters']);
-  final expected = chapterMark.allMatches(raw).map((m) => m[0]!).toSet();
+  final headings = original
+      .split('\n')
+      .map(compactBook)
+      .where((s) => chapterMark.matchAsPrefix(s) != null)
+      .toList();
+  final expected = chapterMark
+      .allMatches(headings.length >= 2 ? headings.join('\n') : raw)
+      .map((m) => m[0]!)
+      .toSet();
+  int? last;
   final seen = <String>{};
   int start = 0;
   for (final h in chapters) {
@@ -66,6 +90,21 @@ List<String> checkIndex(Data result, String original) {
     final i = raw.indexOf(key, start);
     if (i < 0 || shortHeading(h).isEmpty || h.length > 90 || !seen.add(key)) {
       throw const FormatException('章节与教材原文不一致');
+    }
+    final mark = chapterMark.matchAsPrefix(key);
+    if (mark != null) {
+      final num = chapterNumber(mark[0]!);
+      if (full && num != null && last != null && num != last + 1) {
+        throw const FormatException('目录章号不连续，请补齐目录或取消全覆盖。');
+      }
+      last = num;
+      final tail = raw.substring(i + key.length);
+      if (tail.isNotEmpty &&
+          RegExp(r'^[一-龥a-z]').hasMatch(tail) &&
+          !RegExp(r'^(第|习题|小结|思考题|附录|参考文献|复习题|本章|pdf页)').hasMatch(tail) &&
+          !headings.contains(key)) {
+        throw const FormatException('章节标题可能被截短');
+      }
     }
     start = i + key.length;
   }
@@ -81,8 +120,9 @@ Future<List<String>> readIndex(
   ProviderConfig model,
   HttpClient http,
   Data source,
-  String book,
-) async {
+  String book, {
+  bool full = true,
+}) async {
   final excerpt = source['excerpt'] as String;
   for (int attempt = 0; attempt < 2; attempt++) {
     final raw = await model
@@ -98,14 +138,14 @@ Future<List<String>> readIndex(
         )
         .join();
     try {
-      return checkIndex(parseObject(raw), excerpt);
+      return checkIndex(parseObject(raw), excerpt, full: full);
     } on FormatException {
       continue;
     } on TypeError {
       continue;
     }
   }
-  throw const FormatException('未能从教材核对目录，原路径已保留。请粘贴完整目录后重试。');
+  throw const FormatException('未能从教材核对目录，原路径已保留。请检查章号连续性、版本和标题，或粘贴完整目录。');
 }
 
 List<Data> bindChapters(Data obj, List<String> chapters, bool full) {
@@ -137,4 +177,27 @@ List<Data> bindChapters(Data obj, List<String> chapters, bool full) {
     throw const FormatException('目录未覆盖完');
   }
   return validate(planning, {'steps': steps});
+}
+
+// Keep only contiguous, bounded source lines, never generate a quotation.
+Map<String, String> sectionEvidence(String raw, Iterable<String> chapters) {
+  final lookup = {for (final h in chapters) compactBook(h): h};
+  final out = <String, String>{};
+  String? current;
+  for (final line in raw.split('\n')) {
+    final text = line.trim();
+    if (text.isEmpty) continue;
+    final key = compactBook(text);
+    final heading = lookup.keys.where((k) => key.startsWith(k)).firstOrNull;
+    if (heading != null) {
+      current = lookup[heading];
+      out[current!] = clipText(text, 900);
+    } else if (chapterMark.matchAsPrefix(key) != null ||
+        text.startsWith('[PDF页')) {
+      current = null;
+    } else if (current != null) {
+      out[current] = clipText('${out[current]}\n$text', 900);
+    }
+  }
+  return out;
 }

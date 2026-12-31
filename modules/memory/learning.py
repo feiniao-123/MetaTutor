@@ -26,45 +26,47 @@ def sync(db, user, graph, request):
             links.add((a, b))
 
     grade = request.get("grade")
-    if grade and grade != graph.get("grade") and request.get("seeds"):
+    seeds = request.get("seeds")
+    if grade and seeds and (graph.get("grade") != grade or graph.get("curriculumVersion", 0) < 3):
+        upgrade = bool(graph.get("spatial"))
         graph["grade"] = grade
-        previous = {}
-        for year, strands in request["seeds"].items():
-            for strand, topics in strands.items():
-                for name in topics:
-                    key = node(name, "年级")
-                    nodes[key]["year"] = year
-                    link(previous.get(strand), key, strand + " · 课程顺序")
-                    previous[strand] = key
-            if year == grade:
-                break
-
-    if grade and request.get("seeds") and not graph.get("spatial"):
-        # Migrate existing nodes by stable key; never re-create deleted courses.
-        def space(title):
-            k = node(title, "空间")
-            nodes[k]["kind"] = "space"
-            return k
-        base = space("智能车定位")
-        for strands in request["seeds"].values():
-            for strand, topics in strands.items():
-                parent = space(strand)
-                for title in topics:
-                    k = names.get(norm(title))
-                    if k and nodes[k].get("kind") != "space":
-                        nodes[k]["space"] = parent
-        for n in nodes.values():
-            if n.get("kind") != "space":
-                n.setdefault("space", base)
-        graph["spatial"] = True
-
-    if grade and request.get("seeds") and graph.get("curriculumVersion") != 2:
-        # Derive instructional priors only. Never write artificial mastery evidence.
-        levels = list(request["seeds"])
+        levels = list(seeds)
         current = levels.index(grade)
         boundary = next((p for p in (16, 12, 9, 6, 3) if current >= p), 0)
-        # Keep the immediately preceding school stage in view.
         compact_before = {16: 12, 12: 9, 9: 6, 6: 3, 3: 1}.get(boundary, 0)
+        catalog = {}
+        entry = None
+        if not upgrade and nodes:
+            base = node("智能车定位", "空间")
+            nodes[base]["kind"] = "space"
+            for n in nodes.values():
+                if n.get("kind") != "space":
+                    n.setdefault("space", base)
+        for year in levels[:current+1]:
+            for strand, items in seeds[year].items():
+                if upgrade and strand in ("数学与建模","科学与工程","信息与实践") and norm(strand) not in names:
+                    continue
+                parent = node(strand, "空间")
+                if nodes[parent].get("origin") == "空间":
+                    nodes[parent]["kind"] = "space"
+                if nodes[parent].get("kind") != "space":
+                    continue
+                for item in items:
+                    item = item if isinstance(item,dict) else {"name":item,"legacy":True}
+                    title = item["name"]
+                    if upgrade and item.get("legacy") and norm(title) not in names:
+                        continue
+                    key = node(title, "年级")
+                    n = nodes[key]
+                    if n.get("kind") == "space":
+                        continue
+                    if n.get("origin") == "年级":
+                        n.setdefault("space", parent)
+                        n.setdefault("year", year)
+                        n["details"] = list(dict.fromkeys(n.get("details",[]) + item.get("details",[])))
+                    catalog[key] = item.get("parents",[])
+                    if year == grade and not entry:
+                        entry = key
         for key, n in nodes.items():
             if n.get("kind") == "space":
                 continue
@@ -79,10 +81,21 @@ def sync(db, user, graph, request):
             else:
                 continue
             n["level"] = level
-            n["prior"] = level < current
+            n["prior"] = level < current and level < 12
             n["foundation"] = level < compact_before
-        graph["curriculumVersion"] = 2
-        graph["gradeLevel"] = current
+        graph.update(curriculumVersion=3, gradeLevel=current, spatial=True, entry=entry)
+        # Only explicit relationships can compress a prerequisite. Never infer
+        # mastery, or replace the learner's own edges with a template.
+        if upgrade:
+            graph["edges"] = [e for e in graph["edges"] if not (
+                e.get("reason") in {s + " · 课程顺序" for s in ("数学与建模","科学与工程","信息与实践")}
+                and e.get("type")=="bridge" and e["from"] in catalog and e["to"] in catalog)]
+            links = {(e["from"],e["to"]) for e in graph["edges"]}
+        for target, parents in catalog.items():
+            for label in parents:
+                source = names.get(norm(label))
+                if source and source != target:
+                    link(source, target, "递进知识")
         for a, b, why in [
             ("平面直角坐标系", "一次函数", "在坐标系中表示函数"),
             ("一次函数", "位置预测", "用一次函数描述匀速运动"),
@@ -101,14 +114,10 @@ def sync(db, user, graph, request):
             source, target = names.get(norm(a)), names.get(norm(b))
             if source and target:
                 link(source, target, why)
-        strands = request["seeds"][grade]
-        graph["entry"] = next((names[norm(t)] for ts in strands.values() for t in ts
-                               if norm(t) in names), None)
-
     if "chats" not in request:
         return
     dialogs = graph.setdefault("dialogs", {})
-    stale = set(dialogs)
+    stale = set() if request.get('partial') else set(dialogs)
     for chat in request["chats"]:
         cid = chat["id"]
         messages = [{k: m[k] for k in ("role", "content", "note", "error") if k in m}
@@ -157,3 +166,30 @@ def approve(graph, request):
                 graph["edges"].append({"from":anchor, "to":key, "reason":"答疑拓展", "type":"bridge"})
         if key not in keys:
             keys.append(key)
+
+def project_coverage(graph):
+    """Annotate the returned view only. Never mutate the stored graph or evidence."""
+    nodes = graph["nodes"]
+    parents = {}
+    for edge in graph["edges"]:
+        if edge["type"] == "requires" or edge["reason"] == "递进知识":
+            parents.setdefault(edge["to"], []).append(edge["from"])
+    active = {k for group in graph.get("dialogs", {}).values() for k in group}
+    for target, n in nodes.items():
+        if n.get("review") or n["status"] in ("needs_review","uncertain"):
+            continue
+        if n["status"] != "verified" and not n.get("compact"):
+            continue
+        pending = list(parents.get(target, ()))
+        visited = {target}
+        while pending:
+            key = pending.pop()
+            if key in visited:
+                continue
+            visited.add(key)
+            p = nodes[key]
+            if (p.get("review") or p.get("kind") == "space" or p.get("note", "").strip()
+                    or key in active or p.get("history") or p["status"] != "unseen"):
+                continue
+            p.setdefault("coveredBy", target)
+            pending.extend(parents.get(key, ()))

@@ -25,6 +25,61 @@ class EditorTest(unittest.TestCase):
     def create(self, name):
         return self.send("create", name=name, note="记录", x=250, y=340)
 
+    def test_partial_sync_retains_other_dialogs(self):
+        def chat(cid):
+            return dict(node="weight", id=cid, messages=[dict(role="user",content="计算")])
+        self.send("read", chats=[chat("a")])
+        self.send("read", chats=[chat("b")], partial=True)
+        self.assertEqual(set(self.state['dialogs']), {"a","b"})
+        self.send("read", chats=[chat("b")])
+        self.assertEqual(set(self.state['dialogs']), {"b"})
+
+    def test_quiz_replay_and_withdrawal(self):
+        for _ in range(2):
+            self.send("grade", id="weight", attempt="900", score=80)
+        self.assertEqual(self.state["nodes"]["weight"]["status"],"needs_review")
+        self.assertEqual(len(self.state["nodes"]["weight"]["history"]),1)
+        self.send("withdrawGrade", id="weight", attempt="900")
+        self.assertEqual(self.state["nodes"]["weight"]["status"],"unseen")
+        self.send("grade", id="weight", attempt="901", score=100)
+        self.assertEqual(self.state["nodes"]["weight"]["status"],"learning")
+
+    def test_coverage_verified_without_writing_fake_mastery(self):
+        for i,kind in enumerate(("explain","apply")):
+            self.editor.mem.record(USER, "pow", f"exercise-{i}", kind)
+        self.send("read")
+        self.assertEqual(self.state["nodes"]["mul"]["coveredBy"],"pow")
+        self.assertEqual(self.state["nodes"]["mul"]["status"],"unseen")
+        self.send("review",id="mul")
+        self.assertNotIn("coveredBy",self.state["nodes"]["mul"])
+        self.send("review",id="mul")
+        self.send("grade",id="pow",score=80,attempt="321")
+        self.assertNotIn("coveredBy",self.state["nodes"]["mul"])
+
+    def test_migrate_keeps_manual_changes_and_deleted_topics(self):
+        self.send("read", grade="一年级", seeds={"一年级":{"数学与建模":["原始A","原始B"]}})
+        def key(name):
+            return next(k for k,n in self.state["nodes"].items() if n["name"]==name)
+        keep = key("原始A")
+        self.send("edit", id=keep,name="我的课程",note="我的笔记")
+        self.send("review", id=keep)
+        self.send("delete", id=key("原始B"))
+        old = json.loads(self.editor.db.execute("SELECT body FROM desktop_graph").fetchone()[0])
+        old["curriculumVersion"] = 2
+        with self.editor.db:
+            self.editor.db.execute("UPDATE desktop_graph SET body=?", (json.dumps(old),))
+        req = {"grade":"一年级","seeds":{"一年级":{"数学与建模":[
+            {"name":"原始A","legacy":True},{"name":"原始B","legacy":True},{"name":"新课程"}]}}}
+        self.send("read", **req)
+        self.assertEqual(self.state["nodes"][keep]["note"],"我的笔记")
+        self.assertTrue(self.state["nodes"][keep]["review"])
+        self.assertEqual(key("我的课程"),keep)
+        self.assertTrue(key("新课程"))
+        self.assertNotIn("原始B",[n["name"] for n in self.state["nodes"].values()])
+        rev=self.state["rev"]
+        self.send("read", **req)
+        self.assertEqual(self.state["rev"],rev)
+
     def test_restart_and_external(self):
         self.send("edit", id="weight", name="按比例融合", note="位置实验")
         path = self.root / "Knowledge/weight.md"
@@ -100,4 +155,3 @@ class EditorTest(unittest.TestCase):
         self.send("read")
         self.assertEqual((self.root/"Knowledge/weight.md").read_text(encoding="utf8"),"恢复")
         self.assertEqual(json.loads((self.root/"Graph/nodes.json").read_text(encoding="utf8"))["weight"]["name"],"测量加权")
-
