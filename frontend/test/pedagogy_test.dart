@@ -129,10 +129,10 @@ $$\frac{h}{2}$$ 和 $x^2$。 `E=hf`''';
     );
   });
   test('教材章名可追溯，拒绝错版、虚构和漏章', () {
-    final book = catalogRecord('李艳华老师编纂的大学物理教程下册')!;
-    expect(catalogRecord('李艳华 大学物理教程下册 第1版'), isNull);
+    final book = <String, dynamic>{'excerpt': '示例\n第13章 气体动理论\n第14章 热力学第一定律'};
+    expect(matchesBook('示例 第1版', '示例 第2版'), false);
     final chapters = (book['excerpt'] as String).split('\n').skip(1).toList();
-    expect(checkIndex({'chapters': chapters}, book['excerpt']), hasLength(11));
+    expect(checkIndex({'chapters': chapters}, book['excerpt']), hasLength(2));
     expect(
       () => checkIndex({
         'chapters': ['第13章 力学'],

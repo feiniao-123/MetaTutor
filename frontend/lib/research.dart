@@ -39,7 +39,29 @@ List<Data> readSources(Data result, String purpose) {
 
 class CourseSearch {
   RemoteMcp? _session;
+  bool stopped = false;
+  Future<Data> searchBook(
+    RemoteMcp m,
+    String query,
+    ValueChanged<String> progress,
+  ) async {
+    for (int attempt = 0; ; attempt++) {
+      if (stopped) throw const FormatException('检索已停止');
+      try {
+        return await m.call('web_search_exa', {
+          'query': query,
+          'numResults': 7,
+        });
+      } on FormatException catch (e) {
+        if (attempt >= 2 || !e.message.contains('频率')) rethrow;
+        progress('检索服务繁忙，稍后自动重试…');
+        await Future<void>.delayed(Duration(seconds: 4 * (attempt + 1)));
+      }
+    }
+  }
+
   void close() {
+    stopped = true;
     _session?.close();
   }
 
@@ -57,48 +79,65 @@ class CourseSearch {
       }
       if (book.isNotEmpty) {
         progress('正在检索教材目录与版本…');
-        final result = await m.call('web_search_exa', {
-          'query': '$book 出版社 目录 ISBN',
-          'numResults': 7,
-          'objective': '查找该教材对应版本的完整章节目录，优先出版社、教材采选平台。',
-        });
-        final candidates = readSources(result, '教材目录');
+        final q = bookQuery(book);
         final verified = <Data>[];
-        int attempts = 0;
-        for (final s in candidates) {
-          final uri = Uri.parse(s['url']);
-          if (uri.scheme == 'https' &&
-              RegExp(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$').hasMatch(uri.host) &&
-              !uri.hasPort &&
-              tools.any((t) => t['name'] == 'web_fetch_exa') &&
-              attempts++ < 3) {
-            progress('正在读取 ${uri.host} 的教材页…');
-            try {
-              final page = await m.call('web_fetch_exa', {
-                'urls': [s['url']],
-              });
-              final body = [
-                for (final part in page['content'] as List)
-                  if (part['type'] == 'text') part['text'],
-              ].join('\n');
-              if (body.length > (s['excerpt'] as String).length) {
-                s['excerpt'] = clipText(body, 24000);
-              }
-            } catch (_) {}
-          }
-          final raw = '${s["title"]}\n${s["excerpt"]}';
-          if (matchesBook(book, raw) &&
-              chapterMark.allMatches(compactBook(raw)).length >= 2) {
-            verified.add(s);
-          }
-        }
+        final urls = <String>{};
         int score(Data s) => chapterMark
             .allMatches(compactBook(s['excerpt']))
             .map((m) => m[0])
             .toSet()
             .length;
-        verified.sort((a, b) => score(b).compareTo(score(a)));
-        return verified.take(1).toList();
+        for (final query in ['$q 目录', '$q 出版社 目录 ISBN 章节']) {
+          final candidates = readSources(
+            await searchBook(m, query, progress),
+            '教材目录',
+          );
+          int attempts = 0;
+          for (final s in candidates) {
+            final uri = Uri.parse(s['url']);
+            if (!urls.add(s['url']) ||
+                RegExp('网盘|迅雷|电子书下载').hasMatch(s['title'])) {
+              continue;
+            }
+            bool valid() =>
+                matchesBook(book, '${s["title"]} ${s["excerpt"]}') &&
+                score(s) >= 2;
+            if (!valid() &&
+                verified.isEmpty &&
+                uri.scheme == 'https' &&
+                RegExp(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$').hasMatch(uri.host) &&
+                !uri.hasPort &&
+                tools.any((t) => t['name'] == 'web_fetch_exa') &&
+                attempts++ < 2) {
+              progress('正在读取 ${uri.host} 的教材页…');
+              try {
+                final page = await m.call('web_fetch_exa', {
+                  'urls': [s['url']],
+                });
+                final body = [
+                  for (final part in page['content'] as List)
+                    if (part['type'] == 'text') part['text'],
+                ].join('\n');
+                if (body.length > (s['excerpt'] as String).length) {
+                  s['excerpt'] = clipText(body, 24000);
+                }
+              } catch (_) {}
+            }
+            if (valid()) verified.add(s);
+          }
+          if (verified.isNotEmpty) break;
+        }
+        int rank(Data s) {
+          final text = s['excerpt'] as String;
+          final publisher = RegExp('出版社|出版集团|教材出版').hasMatch(s['title']);
+          return score(s) * 100 +
+              (publisher ? 15 : 0) +
+              (text.contains('ISBN') ? 4 : 0) +
+              (text.length ~/ 500).clamp(0, 12);
+        }
+
+        verified.sort((a, b) => rank(b).compareTo(rank(a)));
+        return verified.take(3).toList();
       }
       for (final (type, q, goal) in [
         (

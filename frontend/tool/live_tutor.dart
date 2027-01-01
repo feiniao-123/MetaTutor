@@ -5,7 +5,7 @@ import 'package:metatutor/main.dart' as app;
 import 'package:metatutor/provider.dart';
 
 // Explicit, opt-in smoke test. Uses only synthetic data. Logs no prompt, key or response.
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final out = File('tutor-smoke.log');
   out.writeAsStringSync('starting\n');
@@ -31,8 +31,11 @@ Future<void> main() async {
       mode: FileMode.append,
     );
     step = 'index';
-    final source = app.catalogRecord('李艳华 大学物理教程下册 第2版')!;
-    final chapters = await app.readIndex(c, client, source, '李艳华 大学物理教程下册 第2版');
+    final book = args.join(' ').trim();
+    if (book.isEmpty) throw ArgumentError('请传入教材书名、作者和版本');
+    final sources = await app.CourseSearch().collect('', book, (_) {});
+    final chapters = await app.selectIndex(c, client, sources, book);
+    final source = sources.single;
     out.writeAsStringSync(
       'chapters=${chapters.length}\n',
       mode: FileMode.append,

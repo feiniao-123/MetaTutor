@@ -5,8 +5,8 @@ void main() {
   test('公开课程联网检索（需网络）', () async {
     final search = CourseSearch();
     final sources = await search.collect(
-      'Quantum Physics I',
-      'MIT OCW',
+      'MIT OCW Quantum Physics I',
+      '',
       (_) {},
     );
     expect(sources, isNotEmpty);

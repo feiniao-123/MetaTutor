@@ -213,7 +213,9 @@ void main() {
     expect(w.plan, isNull);
     await tap('生成学习路径');
     await tap('生成路径');
-    expect(config.sent, contains('质量如何计算'));
+    expect(config.sent, isNot(contains('质量如何计算')));
+    expect(config.sent, isNot(contains('密度与体积')));
+    expect(config.sent, contains('学习主题'));
     await tap('本节练习 · 10 题');
     await stop('生成本节十道单选题', '停止命题');
     expect(w.quizzes, isEmpty);

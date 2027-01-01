@@ -360,7 +360,7 @@ class _TrailState extends State<Trail> {
     bool keepExcerpt = false;
     bool full = w.plan?['full'] ?? true;
     var online = w.webSearch;
-    final topic = lib.topic;
+    var topic = w.plan?['topic'] as String? ?? lib.topic;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -373,7 +373,14 @@ class _TrailState extends State<Trail> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  sub('以下均可选填。留空时，导师会参考当前节点和年级。'),
+                  sub('指定教材时以教材为准。自由规划可改主题，当前节点仅用于保存路径。'),
+                  TextFormField(
+                    initialValue: topic,
+                    decoration: const InputDecoration(
+                      labelText: '自由规划主题（无教材时使用）',
+                    ),
+                    onChanged: (v) => topic = v.trim(),
+                  ),
                   const SizedBox(height: 16),
                   TextFormField(
                     initialValue: aim,
@@ -399,10 +406,6 @@ class _TrailState extends State<Trail> {
                     maxLength: 40000,
                     onChanged: (v) => pasted = v.trim(),
                   ),
-                  if (catalogRecord(book) != null &&
-                      pasted.isEmpty &&
-                      file == null)
-                    sub('可用备用资料 · 李艳华、王新顺《大学物理教程（下册）》第 2 版章目，无正文。需要其他版次请填写版本。'),
                   Wrap(
                     children: [
                       TextButton.icon(
@@ -451,7 +454,9 @@ class _TrailState extends State<Trail> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('联网找大纲和学习资料'),
                     subtitle: sub(
-                      w.webSearch ? 'Exa 只接收节点名、教材和检索词。' : '在设置的工具页开启网页搜索后可用。',
+                      w.webSearch
+                          ? 'Exa 只接收教材或自由规划主题及检索词。'
+                          : '在设置的工具页开启网页搜索后可用。',
                     ),
                     value: online,
                     onChanged: w.webSearch
@@ -459,7 +464,7 @@ class _TrailState extends State<Trail> {
                         : null,
                   ),
                   sub(
-                    '模型会使用当前节点的笔记摘录、近期问答与练习。${w.plan == null ? "" : "原路径和进度将归档，可随时恢复。"}',
+                    '规划不读取图谱、年级、笔记、问答或练习。${w.plan == null ? "" : "原路径和进度将归档，可随时恢复。"}',
                   ),
                 ],
               ),
@@ -481,7 +486,7 @@ class _TrailState extends State<Trail> {
     if (confirmed != true || !mounted || id != w.node) return;
     final goal = aim;
     final tracker = w;
-    String searchStatus = '';
+
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
     setState(() {
@@ -489,13 +494,14 @@ class _TrailState extends State<Trail> {
       error = '';
     });
     try {
-      tracker.progress(client, '正在整理个人学习记录…');
-      final material = {
-        ...contextFor(w, lib, id),
-        '学习目标': goal,
-        '教材': book,
-        '基础和时间': schedule,
-      };
+      tracker.progress(client, '正在准备规划资料…');
+      final material = planInput(
+        topic: topic,
+        book: book,
+        goal: goal,
+        schedule: schedule,
+        hasMaterial: pasted.isNotEmpty || file != null,
+      );
       final sources = <Data>[];
       final local = file;
       if (pasted.isNotEmpty || local != null) {
@@ -522,39 +528,14 @@ class _TrailState extends State<Trail> {
           'excerpt': clipText(excerpt, 40000),
         });
       } else {
-        final cached = catalogRecord(book);
         if (online) {
-          try {
-            sources.addAll(
-              await (search = CourseSearch()).collect(topic, book, (label) {
-                if (mounted && http == client) tracker.progress(client, label);
-              }),
-            );
-          } catch (e) {
-            if (book.isEmpty) rethrow;
-            searchStatus = e is FormatException ? e.message : '未能连接教材检索服务';
-            if (cached == null) {
-              throw FormatException('$searchStatus。请稍后重试，或粘贴目录、选择本地教材。');
-            }
-          }
-        }
-        if (cached != null &&
-            (sources.isEmpty ||
-                !(cached['excerpt'] as String)
-                    .split('\n')
-                    .skip(1)
-                    .every(
-                      (h) =>
-                          compactBook(sources.first['excerpt'])
-                              .contains(compactBook(h)),
-                    ))) {
-          if (searchStatus.isEmpty) {
-            searchStatus = online ? '网页目录不完整或无匹配' : '联网检索已关闭';
-          }
-          searchStatus += '。本次使用第 2 版章目缓存，无教材正文。';
-          sources
-            ..clear()
-            ..add(cached);
+          sources.addAll(
+            await (search = CourseSearch()).collect(topic, book, (label) {
+              if (mounted && http == client) tracker.progress(client, label);
+            }),
+          );
+        } else if (book.isNotEmpty) {
+          throw const FormatException('指定教材需要联网检索、粘贴目录或选择本地教材。');
         }
         if (book.isNotEmpty && sources.isEmpty) {
           throw const FormatException('未查到能核对书名与章节的教材。请补充作者版本、粘贴目录或选择教材文件。');
@@ -563,11 +544,14 @@ class _TrailState extends State<Trail> {
       if (!mounted || http != client || id != tracker.node) return;
       if (book.isNotEmpty || pasted.isNotEmpty || local != null) {
         tracker.progress(client, '导师正在阅读教材并核对章节…');
-        final chapters = await readIndex(
+        final chapters = await selectIndex(
           widget.config,
           client,
-          sources.first,
+          sources,
           book,
+          progress: (label) {
+            if (mounted && http == client) tracker.progress(client, label);
+          },
           full: full,
         );
         material['章节表'] = <String, String>{
@@ -588,7 +572,7 @@ class _TrailState extends State<Trail> {
         'book': book,
         'schedule': schedule,
         'full': full,
-        'searchStatus': searchStatus,
+        'topic': topic,
         'basis': material['章节表'] == null
             ? '模型自主分组'
             : full
