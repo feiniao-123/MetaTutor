@@ -458,9 +458,9 @@ class ChatState extends State<ChatPage> {
             const SizedBox(height: 10),
             TextFormField(
               initialValue: search,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                fillColor: Colors.white,
+                fillColor: surface,
                 prefixIcon: Icon(Icons.search, size: 18),
                 hintText: '搜索历史记录',
               ),
@@ -601,7 +601,7 @@ class ChatState extends State<ChatPage> {
       final items = current['messages'] as List;
       final note = (widget.lib.nodes[current['node']]?['note'] ?? '');
       return ColoredBox(
-        color: Colors.white,
+        color: surface,
         child: Row(
           children: [
             if (wide && sidebar) SizedBox(width: 228, child: history(false)),
@@ -677,7 +677,7 @@ class ChatState extends State<ChatPage> {
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.layers_rounded,
                                       size: 36,
                                       color: accent,

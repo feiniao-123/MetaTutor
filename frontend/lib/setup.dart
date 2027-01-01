@@ -61,7 +61,7 @@ class _AccessState extends State<AccessPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  const CustomPaint(painter: Landscape()),
+                  CustomPaint(painter: Landscape(dark: night)),
                   Positioned(
                     top: 64,
                     left: 46,
@@ -71,11 +71,7 @@ class _AccessState extends State<AccessPage> {
                       children: [
                         Row(
                           children: [
-                            const Icon(
-                              Icons.layers_rounded,
-                              size: 32,
-                              color: accent,
-                            ),
+                            Icon(Icons.layers_rounded, size: 32, color: accent),
                             const SizedBox(width: 10),
                             Text('MetaTutor', style: style(25, ink, bold)),
                           ],
@@ -123,9 +119,9 @@ class _AccessState extends State<AccessPage> {
                       const SizedBox(height: 18),
                       DropdownButtonFormField<bool>(
                         initialValue: responses,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: '接口协议',
-                          fillColor: Colors.white,
+                          fillColor: surface,
                         ),
                         items: const [
                           DropdownMenuItem(
@@ -142,19 +138,19 @@ class _AccessState extends State<AccessPage> {
                       const SizedBox(height: 14),
                       TextField(
                         controller: url,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: '服务地址 / Base URL',
                           hintText: 'https://example.com/v1',
-                          fillColor: Colors.white,
+                          fillColor: surface,
                         ),
                       ),
                       const SizedBox(height: 14),
                       TextField(
                         controller: model,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: '模型名称',
                           hintText: '填写服务商提供的模型 ID',
-                          fillColor: Colors.white,
+                          fillColor: surface,
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -169,7 +165,7 @@ class _AccessState extends State<AccessPage> {
                         decoration: InputDecoration(
                           labelText: 'API Key',
                           hintText: first ? '输入你的密钥' : '地址未变时留空沿用原密钥',
-                          fillColor: Colors.white,
+                          fillColor: surface,
                           suffixIcon: IconButton(
                             onPressed: () => setState(() => show = !show),
                             icon: Icon(

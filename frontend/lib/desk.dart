@@ -1,6 +1,7 @@
 part of 'main.dart';
 
 Future<void> createNode(BuildContext context, Library lib) async {
+  final role = SpaceChoice(lib);
   var space = lib.spaces.isEmpty;
   String? parent = lib.parent(lib.focus) ?? lib.spaces.firstOrNull;
   String name = '', note = '', error = '';
@@ -28,7 +29,7 @@ Future<void> createNode(BuildContext context, Library lib) async {
                       ),
                   ],
                 ),
-                sub(space ? '创建独立星空，容纳一个主题下的知识点。' : '将一个具体概念归入已有空间。'),
+                if (space) role.controls(update) else sub('将一个具体概念归入已有空间。'),
                 if (!space)
                   DropdownButton<String>(
                     value: parent,
@@ -44,12 +45,12 @@ Future<void> createNode(BuildContext context, Library lib) async {
                   autofocus: true,
                   maxLength: 80,
                   onChanged: (v) => name = v.trim(),
-                  decoration: const InputDecoration(labelText: '名称'),
+                  decoration: InputDecoration(labelText: '名称'),
                 ),
                 TextField(
                   onChanged: (v) => note = v,
                   maxLines: 3,
-                  decoration: const InputDecoration(labelText: '个人笔记（可选）'),
+                  decoration: InputDecoration(labelText: '个人笔记（可选）'),
                 ),
                 if (error.isNotEmpty) Text(error, style: style(13, Colors.red)),
               ],
@@ -71,6 +72,7 @@ Future<void> createNode(BuildContext context, Library lib) async {
                     }
                     update(() => saving = true);
                     final ok = await lib.send('create', {
+                      if (space) ...role.payload,
                       'kind': space ? 'space' : 'concept',
                       'space': parent,
                       'name': name,
@@ -152,7 +154,7 @@ class _NodeLayoutState extends State<NodeLayout> {
       ),
     );
     return ColoredBox(
-      color: Colors.white,
+      color: surface,
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(
@@ -176,7 +178,7 @@ class _NodeLayoutState extends State<NodeLayout> {
             TextFormField(
               initialValue: query,
               onChanged: (v) => change(() => query = v),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
                 hintText: '搜索节点或细项',
                 prefixIcon: Icon(Icons.search, size: 17),
@@ -309,11 +311,25 @@ class Desk extends StatelessWidget {
             children: [
               tag(
                 lib.space(id)
-                    ? '知识空间 · ${children.length} 个节点'
+                    ? '${lib.project(id) ? '项目' : '学科'}空间 · ${children.length} 个节点'
                     : '${lib.name(lib.parent(id))}  /  ${lib.standing(n).isNotEmpty ? lib.standing(n) : statuses[n["status"]] ?? "待验证"}',
               ),
               const SizedBox(height: 12),
               Text(lib.topic, style: style(27, ink, bold)),
+              if (lib.project(id))
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final link in lib.spaceLinks.where(
+                      (e) => e['type'] == 'support' && e['to'] == id,
+                    ))
+                      ActionChip(
+                        avatar: const Icon(Icons.school_outlined, size: 16),
+                        label: Text(lib.name(link['from'])),
+                        onPressed: () => lib.choose(link['from']),
+                      ),
+                  ],
+                ),
               if (n['details'] != null)
                 sub('课程参考 · ${n["year"]}　${n["details"].join("、")}'),
               if (n['coveredBy'] != null)
@@ -429,6 +445,74 @@ class Desk extends StatelessWidget {
             ],
           ),
         ),
+      ],
+    );
+  }
+}
+
+class SpaceChoice {
+  final Library lib;
+  final String? id;
+  late bool project = lib.project(id);
+  late final selected = <String>{
+    for (final e in lib.edges)
+      if (e['projectLink'] == true && e['to'] == id) e['from'],
+  };
+  SpaceChoice(this.lib, [this.id]);
+  Data get payload => {
+    'spaceRole': project ? 'project' : 'subject',
+    'subjects': project ? selected.toList() : [],
+  };
+  Widget controls(StateSetter update) {
+    final inferred = <String>{
+      for (final e in lib.edges)
+        if (id != null && e['projectLink'] != true)
+          if (lib.parent(e['to']) == id && lib.parent(e['from']) != null)
+            lib.parent(e['from'])!
+          else if (lib.parent(e['from']) == id && lib.parent(e['to']) != null)
+            lib.parent(e['to'])!,
+    };
+    final subjects = lib.spaces.where((k) => k != id && !lib.project(k));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final p in [false, true])
+              ChoiceChip(
+                label: Text(p ? '项目空间' : '基础学科'),
+                selected: project == p,
+                onSelected: (_) => update(() => project = p),
+              ),
+          ],
+        ),
+        sub(project ? '位于球内。选择支撑学科，箭头从学科指向项目。' : '位于球面，可为多个项目提供基础知识。'),
+        if (project && subjects.any(inferred.contains))
+          sub('已有知识连线的学科会自动指向本项目，取消手动选择仍保留原连线。'),
+        if (project)
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final k in subjects)
+                FilterChip(
+                  label: Text(
+                    lib.name(k) + (inferred.contains(k) ? ' · 已关联' : ''),
+                  ),
+                  selected: selected.contains(k),
+                  onSelected: (v) => update(() {
+                    if (v) {
+                      selected.add(k);
+                    } else {
+                      selected.remove(k);
+                    }
+                  }),
+                ),
+              if (subjects.isEmpty) sub('暂时没有可选学科，可稍后编辑项目补充。'),
+            ],
+          ),
+        const SizedBox(height: 10),
       ],
     );
   }

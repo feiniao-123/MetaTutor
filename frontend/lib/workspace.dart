@@ -125,6 +125,8 @@ class Workspace extends ChangeNotifier {
   }
 
   bool reviewAnswers = true;
+  String appearance = 'system';
+  int palette = 0;
   bool showBasics = false,
       detect = true,
       webSearch = true,
@@ -178,6 +180,16 @@ class Workspace extends ChangeNotifier {
       }
     }
     for (final q in quizzes) {
+      // Early versions stored one free-response question per chat.
+      if (q['cid'] is String &&
+          q['question'] is String &&
+          q['answer'] is String &&
+          !q.containsKey('items') &&
+          !q.containsKey('picks') &&
+          !q.containsKey('score') &&
+          !q.containsKey('attempt')) {
+        continue;
+      }
       q.remove('inFlight');
       final items = List<Map<String, dynamic>>.from(q['items']);
       final picks = List<int>.from(q['picks']);
@@ -217,6 +229,10 @@ class Workspace extends ChangeNotifier {
       if (!f.existsSync()) return;
       final d = jsonDecode(f.readAsStringSync()) as Map;
       final prefs = d['preferences'] ?? {};
+      if (['system', 'day', 'night'].contains(prefs['appearance'])) {
+        appearance = prefs['appearance'];
+      }
+      if (prefs['palette'] is int) palette = prefs['palette'];
       showBasics = prefs['basics'] == true;
       reviewAnswers = prefs['reviewAnswers'] != false;
       detect = prefs['detect'] != false;
@@ -327,6 +343,8 @@ class Workspace extends ChangeNotifier {
       try {
         final text = jsonEncode({
           'preferences': {
+            'appearance': appearance,
+            'palette': palette,
             'basics': showBasics,
             'reviewAnswers': reviewAnswers,
             'detect': detect,

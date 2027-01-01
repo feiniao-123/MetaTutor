@@ -6,6 +6,45 @@ import 'package:metatutor/workspace.dart';
 import 'package:metatutor/library.dart';
 
 void main() {
+  test('单题问答和十题试卷混存时可以读取、保存和恢复备份', () {
+    final dir = Directory.systemTemp.createTempSync('mt_mixed');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/state.json');
+    final w = Workspace(file);
+    final legacy = {
+      'cid': 'chat1',
+      'question': '什么是速度？',
+      'answer': '位移随时间的变化率',
+    };
+    w.quizzes.addAll([
+      {
+        'node': 'x',
+        'plan': 'p',
+        'index': 0,
+        'title': '速度',
+        'items': List.generate(
+          10,
+          (i) => {
+            'question': '题$i',
+            'options': ['甲', '乙', '丙', '丁'],
+            'answer': 0,
+            'explanation': '解析',
+          },
+        ),
+        'picks': List.filled(10, 0),
+        'score': 100,
+      },
+      legacy,
+    ]);
+    w.save();
+    final loaded = Workspace(file)..load();
+    expect(loaded.blocked, isFalse);
+    expect(loaded.quizzes.last, legacy);
+    expect(recentPractice(loaded, 'x'), hasLength(1));
+    loaded.save();
+    expect((Workspace(file)..load()).quizzes, w.quizzes);
+    expect(loaded.recover(backup: true)?.quizzes, w.quizzes);
+  });
   test('中断写入后优先恢复完整新版本，损坏则回退且保留备份', () {
     final d = Directory.systemTemp.createTempSync('mt_prepared');
     addTearDown(() => d.deleteSync(recursive: true));

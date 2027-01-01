@@ -109,6 +109,23 @@ class Library extends ChangeNotifier {
     return '年级推定（未经验证，仅限未标记疑点的知识）· $prior。补习标记、错误记录和学生本轮明确不懂的内容优先于上述推定，须先补对应基础。${revisit.isEmpty ? "" : "需先确认的知识有 $revisit。"}';
   }
 
+  bool project(String? id) => space(id) && nodes[id]?['spaceRole'] == 'project';
+  List<Data> get spaceLinks {
+    final links = <String, Data>{};
+    for (final e in edges) {
+      var a = parent(e['from']), b = parent(e['to']);
+      if (a == null || b == null || a == b) continue;
+      final support = project(a) != project(b);
+      if (support && project(a)) (a, b) = (b, a);
+      links[([a, b]..sort()).join('/')] = {
+        'from': a,
+        'to': b,
+        'type': support ? 'support' : 'bridge',
+      };
+    }
+    return links.values.toList();
+  }
+
   bool space(String? id) => nodes[id]?['kind'] == 'space';
   String? parent(String? id) => space(id) ? id : nodes[id]?['space'];
   String name(String? id) => nodes[id]?['name'] ?? '未选择';

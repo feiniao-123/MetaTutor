@@ -194,9 +194,13 @@ class _ExamState extends State<Exam> {
                   color: submitted && q['answer'] == j
                       ? mint
                       : submitted && picked == j
-                      ? const Color(0xffffe9db)
+                      ? night
+                            ? const Color(0xff583424)
+                            : const Color(0xffffe9db)
                       : picked == j
-                      ? const Color(0xffdceafa)
+                      ? night
+                            ? const Color(0xff233e60)
+                            : const Color(0xffdceafa)
                       : paperColor,
                   borderRadius: BorderRadius.circular(10),
                   child: InkWell(
@@ -247,7 +251,8 @@ class _ExamState extends State<Exam> {
     );
   }
 
-  static const paperColor = Color(0xfff5f8f9);
+  static Color get paperColor =>
+      night ? const Color(0xff111e29) : const Color(0xfff5f8f9);
   @override
   Widget build(BuildContext context) {
     final step = w.step;

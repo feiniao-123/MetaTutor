@@ -161,6 +161,7 @@ class _GraphPageState extends State<GraphPage> {
     final id = lib.focus;
     final n = lib.nodes[id];
     final isNode = op == 'create' || op == 'edit';
+    final role = SpaceChoice(lib, id);
     final isLink = op == 'link';
     final from = edge?['from'] ?? id;
     final options = lib.nodes.keys.where((k) => k != from).toList();
@@ -187,7 +188,11 @@ class _GraphPageState extends State<GraphPage> {
           Future<void> submit() async {
             final request = <String, dynamic>{'id': from};
             if (isNode) {
-              request.addAll({'name': name, 'note': body});
+              request.addAll({
+                'name': name,
+                'note': body,
+                if (op == 'edit' && lib.space(id)) ...role.payload,
+              });
               if (op == 'create') {
                 request.addAll({'x': 340, 'y': 250});
               }
@@ -232,6 +237,8 @@ class _GraphPageState extends State<GraphPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (isNode) ...[
+                        if (op == 'edit' && lib.space(id))
+                          role.controls(change),
                         TextFormField(
                           initialValue: name,
                           autofocus: true,
@@ -407,7 +414,7 @@ class _GraphPageState extends State<GraphPage> {
             sub('别名 · ${n['aliases'].join('、')}'),
           ],
           const SizedBox(height: 14),
-          const Divider(height: 28, color: edge),
+          Divider(height: 28, color: edge),
           Row(
             children: [
               Expanded(child: title('个人笔记')),
@@ -423,7 +430,7 @@ class _GraphPageState extends State<GraphPage> {
             SelectableText(n['note']),
           const SizedBox(height: 10),
           SelectableText('Knowledge/$id.md', style: style(11, muted)),
-          const Divider(height: 28, color: edge),
+          Divider(height: 28, color: edge),
           Text('关联 · ${related(id).length}', style: style(15, ink, bold)),
           for (final e in related(id)) ...[
             const SizedBox(height: 8),
@@ -455,7 +462,7 @@ class _GraphPageState extends State<GraphPage> {
             ),
             sub('${e['type'] == 'requires' ? '前置' : '理解路径'} · ${e['reason']}'),
           ],
-          const Divider(height: 28, color: edge),
+          Divider(height: 28, color: edge),
           TextButton(
             onPressed: () {
               Navigator.pop(context);
@@ -575,19 +582,20 @@ class _GraphPageState extends State<GraphPage> {
       items: [
         if (key != null) ...[
           action('details', Icons.description_outlined, '查看详情'),
-          action('edit', Icons.edit_outlined, '更新节点'),
+          action('edit', Icons.edit_outlined, lib.space(key) ? '编辑空间' : '更新节点'),
           if (!lib.space(key))
             action(
               'review',
               Icons.school_outlined,
               lib.nodes[key]!['review'] == true ? '取消补习标记' : '标记补习',
             ),
-          if (lib.nodes[key]!['compact'] == true ||
-              lib.edges.any(
-                (e) =>
-                    e['to'] == key &&
-                    (e['reason'] == '递进知识' || e['type'] == 'requires'),
-              ))
+          if (!lib.space(key) &&
+              (lib.nodes[key]!['compact'] == true ||
+                  lib.edges.any(
+                    (e) =>
+                        e['to'] == key &&
+                        (e['reason'] == '递进知识' || e['type'] == 'requires'),
+                  )))
             action(
               'compact',
               Icons.layers_outlined,
@@ -690,41 +698,69 @@ class _GraphPageState extends State<GraphPage> {
       final edges = <Data>[];
       final external = <String>{};
       final size = math.min(c.maxWidth, c.maxHeight);
+      final radiusGlobe = math.max(
+        size * .38,
+        math.max(245.0, lib.spaces.where(lib.project).length * 54.0),
+      );
       if (overview) {
-        final spaces = lib.spaces;
-        final seen = <String>{};
-        for (final e in lib.edges) {
-          final a = lib.parent(e['from']), b = lib.parent(e['to']);
-          if (a == null || b == null || a == b) continue;
-          final pair = ([a, b]..sort()).join('/');
-          if (seen.add(pair)) edges.add({'from': a, 'to': b, 'type': 'bridge'});
+        if (recenter) {
+          zoom =
+              (math.min(c.maxWidth - 140, c.maxHeight - 185) /
+                      (radiusGlobe * 2))
+                  .clamp(.44, 1.0);
+          recenter = false;
         }
-        for (final (i, k) in spaces.indexed) {
-          final t = 2.399963 * i + yaw + .83;
-          final y = (2 * (i + .5) / spaces.length - 1) * .91;
-          final r = math.sqrt(1 - y * y),
-              x = r * math.cos(t),
-              z = r * math.sin(t);
-          final d = y * math.sin(pitch) + z * math.cos(pitch);
-          depth[k] = d;
-          positions[k] =
-              Offset(x, y * math.cos(pitch) - z * math.sin(pitch)) *
-              ((size * .36) / (1 - .22 * d));
-        }
-        // Separate overlapping projected labels on the screen, preserving depth.
-        for (int round = 0; round < 12; round++) {
-          for (final (i, k) in spaces.indexed) {
-            for (final j in spaces.skip(i + 1)) {
-              final v = positions[k]! - positions[j]!;
-              final dx = 156 - v.dx.abs(), dy = 121 - v.dy.abs();
-              if (dx > 0 && dy > 0) {
-                final delta = dx < dy
-                    ? Offset(v.dx >= 0 ? dx : -dx, 0)
-                    : Offset(0, v.dy >= 0 ? dy : -dy);
-                positions[k] = positions[k]! + delta * .51;
-                positions[j] = positions[j]! - delta * .51;
+        edges.addAll(lib.spaceLinks);
+        final subjects = lib.spaces.where((k) => !lib.project(k)).toList();
+        final projects = lib.spaces.where(lib.project).toList();
+        final radius = radiusGlobe;
+        final placed = <Offset>[];
+        // Project both shells with the same rotation. Resolve label collisions
+        // within each shell's projected bounds, placing the core first.
+        for (final group in [projects, subjects]) {
+          final core = identical(group, projects);
+          for (final (i, k) in group.indexed) {
+            final t = 2.399963 * i + yaw + .83;
+            final y = (2 * (i + .5) / group.length - 1) * .91;
+            final r = math.sqrt(1 - y * y),
+                x = r * math.cos(t),
+                z = r * math.sin(t);
+            final d = y * math.sin(pitch) + z * math.cos(pitch);
+            depth[k] = core ? d * .32 : d;
+            final v = Offset(x, y * math.cos(pitch) - z * math.sin(pitch));
+            final base = core
+                ? (group.length == 1 ? Offset.zero : v * radius * .42)
+                : v * radius;
+            var best = base;
+            double score = double.infinity;
+            for (int j = 0; j < 180; j++) {
+              final angle = t + j * 2.399963;
+              final candidate = j == 0
+                  ? base
+                  : Offset(math.cos(angle), math.sin(angle)) *
+                        radius *
+                        (core ? .44 : .99) *
+                        (1 - (j % 7) * (core ? .12 : .068));
+              double cost = (candidate - base).distance;
+              for (final p in placed) {
+                final delta = candidate - p;
+                cost +=
+                    math.max(0.0, 155 - delta.dx.abs()) *
+                    math.max(0.0, 119 - delta.dy.abs());
               }
+              if (!core &&
+                  projects.isNotEmpty &&
+                  candidate.distance < radius * .56) {
+                continue;
+              }
+              if (cost < score) {
+                score = cost;
+                best = candidate;
+              }
+              if (score == 0) break;
             }
+            positions[k] = best;
+            placed.add(best);
           }
         }
       } else {
@@ -836,7 +872,9 @@ class _GraphPageState extends State<GraphPage> {
       Widget vertex(String k) {
         final portal = external.contains(k);
         final highlight = k == lib.focus || overview && k == root;
-        final color = highlight
+        final color = overview && lib.project(k)
+            ? const Color(0xffffbd76)
+            : highlight
             ? const Color(0xffffcc84)
             : portal
             ? const Color(0xffcfb5ff)
@@ -938,6 +976,8 @@ class _GraphPageState extends State<GraphPage> {
                                 child: Icon(
                                   portal
                                       ? Icons.open_in_new
+                                      : lib.project(k)
+                                      ? Icons.rocket_launch_outlined
                                       : lib.space(k)
                                       ? Icons.auto_awesome
                                       : lib.basic(k)
@@ -970,7 +1010,7 @@ class _GraphPageState extends State<GraphPage> {
                                 Text(
                                   portal
                                       ? '↗ ${lib.name(lib.parent(k))}'
-                                      : '${lib.children(k).length} 个节点',
+                                      : '${lib.project(k) ? '项目' : '学科'} · ${lib.children(k).length} 个节点',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: style(11, color),
@@ -1031,7 +1071,7 @@ class _GraphPageState extends State<GraphPage> {
                     child: CustomPaint(
                       painter: Orbit(
                         center + pan,
-                        size * .38 * zoom,
+                        radiusGlobe * zoom,
                         yaw,
                         pitch,
                       ),
@@ -1065,7 +1105,7 @@ class _GraphPageState extends State<GraphPage> {
                         onPressed: () => view(!overview),
                         icon: Icon(
                           overview ? Icons.arrow_back : Icons.public,
-                          color: mint,
+                          color: starText,
                         ),
                       ),
                       Expanded(
@@ -1077,7 +1117,7 @@ class _GraphPageState extends State<GraphPage> {
                               : lib.name(root),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: style(15, mint, bold),
+                          style: style(15, starText, bold),
                         ),
                       ),
                       if (!overview && lib.focus != null)
@@ -1091,7 +1131,7 @@ class _GraphPageState extends State<GraphPage> {
                             neighborhood ? Icons.grid_view : Icons.hub_outlined,
                             color: neighborhood
                                 ? const Color(0xffffce86)
-                                : mint,
+                                : starText,
                           ),
                         ),
                       if (!overview && !lib.showBasics && !neighborhood)
@@ -1105,13 +1145,13 @@ class _GraphPageState extends State<GraphPage> {
                             expanded
                                 ? Icons.layers_clear_outlined
                                 : Icons.layers_outlined,
-                            color: mint,
+                            color: starText,
                           ),
                         ),
                       IconButton(
                         tooltip: '查找节点',
                         onPressed: findNode,
-                        icon: const Icon(Icons.search, color: mint),
+                        icon: const Icon(Icons.search, color: starText),
                       ),
                       IconButton(
                         tooltip: '新建知识',
@@ -1119,7 +1159,7 @@ class _GraphPageState extends State<GraphPage> {
                           await createNode(context, lib);
                           if (mounted) view(false);
                         },
-                        icon: const Icon(Icons.add, color: mint),
+                        icon: const Icon(Icons.add, color: starText),
                       ),
                     ],
                   ),
@@ -1139,28 +1179,28 @@ class _GraphPageState extends State<GraphPage> {
                           armed != null
                               ? '请选择连线目标'
                               : overview
-                              ? '拖动旋转 · 滚轮缩放 · 点击进入空间'
+                              ? '球面学科 → 球内项目 · 拖动旋转 · 滚轮缩放'
                               : '显示 ${displayed.length} / ${edges.length} 条关系 · 滚轮缩放 · 右上角查看全部关联',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: style(12, mint),
+                          style: style(12, starText),
                         ),
                       ),
                       IconButton(
                         tooltip: '缩小',
-                        icon: const Icon(Icons.remove, color: mint),
+                        icon: const Icon(Icons.remove, color: starText),
                         onPressed: () => scale(.8, Offset.zero),
                       ),
                       TextButton(
                         onPressed: () => view(overview),
                         child: Text(
                           '${(zoom * 100).round()}%',
-                          style: style(12, mint),
+                          style: style(12, starText),
                         ),
                       ),
                       IconButton(
                         tooltip: '放大',
-                        icon: const Icon(Icons.add, color: mint),
+                        icon: const Icon(Icons.add, color: starText),
                         onPressed: () => scale(1.25, Offset.zero),
                       ),
                     ],
@@ -1230,6 +1270,8 @@ class _GraphPageState extends State<GraphPage> {
   );
 }
 
+const starText = Color(0xffdef4ed);
+
 class Orbit extends CustomPainter {
   final Offset center;
   final double radius, yaw, pitch;
@@ -1243,6 +1285,21 @@ class Orbit extends CustomPainter {
         ..shader = const RadialGradient(
           colors: [Color(0x180f485e), Color(0x30057f91), Color(0x5558c4d2)],
         ).createShader(Rect.fromCircle(center: center, radius: radius)),
+    );
+    c.drawCircle(
+      center,
+      radius * .46,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0x39f1964c), Color(0x07f1964c)],
+        ).createShader(Rect.fromCircle(center: center, radius: radius * .46)),
+    );
+    c.drawCircle(
+      center,
+      radius * .46,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = const Color(0x55ffbe76),
     );
     Offset at(double t, double b) {
       final y = math.sin(b), z = math.sin(t + yaw) * math.cos(b);
@@ -1387,7 +1444,9 @@ class Connections extends CustomPainter {
       if (a == null || b == null || (a - b).distance < 1) continue;
       final v = (b - a) / (b - a).distance;
       final p = Paint()
-        ..color = e['from'] == selected || e['to'] == selected
+        ..color = e['type'] == 'support'
+            ? const Color(0xffefb773)
+            : e['from'] == selected || e['to'] == selected
             ? (dark ? const Color(0xffffce86) : accent)
             : const Color(0xff95b7bc)
         ..strokeWidth = 2

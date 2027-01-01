@@ -4,7 +4,13 @@ class Landscape extends CustomPainter {
   final int count;
   final int? active;
   final Set<int> done;
-  const Landscape({this.count = 0, this.active, this.done = const {}});
+  final bool dark;
+  const Landscape({
+    this.dark = false,
+    this.count = 0,
+    this.active,
+    this.done = const {},
+  });
   @override
   void paint(Canvas c, Size size) {
     final w = size.width, h = size.height;
@@ -227,10 +233,18 @@ class Landscape extends CustomPainter {
         y,
       ]);
     }
-    if (cover) {
-      c.restore();
-      return;
+    if (cover) c.restore();
+    if (dark) {
+      c.drawRect(Offset.zero & size, Paint()..color = const Color(0xbb07172e));
+      for (int i = 0; i < 68; i++) {
+        c.drawCircle(
+          at(rng.nextDouble(), rng.nextDouble() * .48),
+          rng.nextDouble() * 1.5,
+          Paint()..color = const Color(0x9cffffff),
+        );
+      }
     }
+    if (cover) return;
     final pts = routePoints(count).map((v) => at(v.dx, v.dy)).toList();
     for (int i = 1; i < pts.length; i++) {
       final a = pts[i - 1], b = pts[i];
@@ -286,7 +300,10 @@ class Landscape extends CustomPainter {
 
   @override
   bool shouldRepaint(Landscape old) =>
-      old.count != count || old.active != active || old.done != done;
+      old.dark != dark ||
+      old.count != count ||
+      old.active != active ||
+      old.done != done;
 }
 
 List<Offset> routePoints(int count) => [
@@ -572,6 +589,12 @@ class _TrailState extends State<Trail> {
         'schedule': schedule,
         'full': full,
         'searchStatus': searchStatus,
+        'basis': material['章节表'] == null
+            ? '模型自主分组'
+            : full
+            ? '按教材完整覆盖'
+            : '模型按目标选章',
+        'chapterCount': (material['章节表'] as Map?)?.length,
         if (keepExcerpt && material['章节表'] != null)
           'excerpts': sectionEvidence(
             sources.first['excerpt'],
@@ -646,6 +669,7 @@ class _TrailState extends State<Trail> {
                 children: [
                   CustomPaint(
                     painter: Landscape(
+                      dark: night,
                       count: phases.length,
                       active: step == null ? null : active,
                       done: done,
@@ -681,8 +705,10 @@ class _TrailState extends State<Trail> {
                             message: phases[i],
                             child: ActionChip(
                               backgroundColor: i == active
-                                  ? const Color(0xffffdfa5)
-                                  : Colors.white,
+                                  ? night
+                                        ? mint
+                                        : const Color(0xffffdfa5)
+                                  : surface,
                               label: ConstrainedBox(
                                 constraints: BoxConstraints(
                                   maxWidth: c.maxWidth * .65,
@@ -719,6 +745,10 @@ class _TrailState extends State<Trail> {
                     Expanded(child: title(phaseName(active))),
                     sub('$count / ${steps.length} 节'),
                   ],
+                ),
+                const SizedBox(height: 10),
+                sub(
+                  '${plan?["basis"] ?? "历史路径"} · ${phases.length} 个阶段 · ${steps.length} 小节${plan?["chapterCount"] == null ? "" : " · 教材目录共 ${plan!["chapterCount"]} 章"}',
                 ),
                 const SizedBox(height: 10),
                 LinearProgressIndicator(
@@ -821,7 +851,7 @@ class _TrailState extends State<Trail> {
                     for (final old in w.archived(w.node!))
                       ListTile(
                         title: Text(
-                          old['book'] == '' ? old['goal'] : old['book'],
+                          (old['book'] ?? '') == '' ? old['goal'] : old['book'],
                         ),
                         subtitle: Text(
                           '已完成 ${(old["steps"] as List).where((s) => s["done"] == true).length} / ${old["steps"].length} 节',

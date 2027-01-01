@@ -85,6 +85,26 @@ def edit(graph, req):
         node.update(name=name, note=req["note"])
         if old:
             add_alias(node, old)
+        if "spaceRole" in req:
+            role = req["spaceRole"]
+            if node.get("kind") != "space" or role not in ("subject", "project"):
+                raise ValueError("请选择学科或项目空间")
+            sources = req.get("subjects", [])
+            if not isinstance(sources, list) or (sources and role != "project"):
+                raise ValueError("请重新选择关联学科")
+            for source in sources:
+                parent = nodes.get(source, {})
+                if (source == key or parent.get("kind") != "space"
+                        or parent.get("spaceRole") == "project"):
+                    raise ValueError("请选择其他基础学科空间")
+            node["spaceRole"] = role
+            edges[:] = [e for e in edges if not (e.get("projectLink") and
+                        (e["to"] == key or (role == "project" and e["from"] == key)))]
+            linked = {e["from"] for e in edges if e["to"] == key}
+            for source in dict.fromkeys(sources):
+                if source not in linked:
+                    edges.append({"from":source, "to":key, "type":"bridge",
+                                  "reason":"项目基础学科", "projectLink":True})
     if op in ("move", "create"):
         position(node, req)
     elif op == "fold":

@@ -59,12 +59,25 @@ Future<void> main() async {
   );
 }
 
-const ink = Color(0xff192e38),
-    muted = Color(0xff647784),
-    accent = Color(0xff087d71),
-    mint = Color(0xffdef4ed),
-    edge = Color(0xffe1e8e8),
-    paper = Color(0xfff6f8f9);
+const palettes = [
+  ('松绿', Color(0xff087d71), Color(0xff70deca)),
+  ('湖蓝', Color(0xff2262aa), Color(0xff94caff)),
+  ('鸢紫', Color(0xff7550b3), Color(0xffcbb2ff)),
+  ('琥珀', Color(0xff965710), Color(0xffffbe74)),
+  ('玫瑰', Color(0xffad395f), Color(0xffffabc5)),
+];
+// The desktop shell and its overlay routes share a single active palette.
+bool night = false;
+int activePalette = 0;
+Color get ink => night ? const Color(0xffe2ecf3) : const Color(0xff192e38);
+Color get muted => night ? const Color(0xffa7bac7) : const Color(0xff647784);
+Color get accent =>
+    night ? palettes[activePalette].$3 : palettes[activePalette].$2;
+Color get surface => night ? const Color(0xff1c2833) : Colors.white;
+Color get mint =>
+    Color.alphaBlend(accent.withValues(alpha: night ? .17 : .11), surface);
+Color get edge => night ? const Color(0xff344653) : const Color(0xffe1e8e8);
+Color get paper => night ? const Color(0xff101922) : const Color(0xfff6f8f9);
 const labels = ['学习工作台', '导师答疑', '知识图谱', '学习路径', '专项练习', '设置'];
 const icons = [
   Icons.grid_view_rounded,
@@ -76,9 +89,14 @@ const icons = [
 ];
 TextStyle style(
   double size, [
-  Color color = ink,
+  Color? color,
   FontWeight weight = FontWeight.w500,
-]) => TextStyle(fontSize: size, color: color, fontWeight: weight, height: 1.45);
+]) => TextStyle(
+  fontSize: size,
+  color: color ?? ink,
+  fontWeight: weight,
+  height: 1.45,
+);
 const bold = FontWeight.w700;
 Widget title(String t) => Text(t, style: style(18, ink, bold));
 Widget sub(String t) => Text(t, style: style(13, muted));
@@ -86,7 +104,7 @@ Widget panel(Widget child, {double pad = 22}) => Container(
   width: double.infinity,
   padding: EdgeInsets.all(pad),
   decoration: BoxDecoration(
-    color: Colors.white,
+    color: surface,
     border: Border.all(color: edge),
     borderRadius: BorderRadius.circular(18),
   ),
@@ -114,33 +132,53 @@ class MainApp extends StatelessWidget {
     this.failed = false,
   });
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'MetaTutor',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      fontFamily: 'Microsoft YaHei UI',
-      scaffoldBackgroundColor: paper,
-      colorScheme: ColorScheme.fromSeed(seedColor: accent)
-          .copyWith(primary: accent, surface: Colors.white),
-      dividerColor: edge,
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: paper,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
-      ),
-    ),
-    builder: (ctx, child) => ListenableBuilder(
+  Widget build(BuildContext context) => MediaQuery.fromView(
+    view: View.of(context),
+    child: ListenableBuilder(
       listenable: w,
-      builder: (_, _) => MediaQuery(
-        data: MediaQuery.of(ctx)
-            .copyWith(textScaler: TextScaler.linear(w.fontScale)),
-        child: child!,
-      ),
+      builder: (context, _) {
+        night =
+            w.appearance == 'night' ||
+            (w.appearance == 'system' &&
+                MediaQuery.platformBrightnessOf(context) == Brightness.dark);
+        activePalette = w.palette.clamp(0, palettes.length - 1);
+        return MaterialApp(
+          title: 'MetaTutor',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            fontFamily: 'Microsoft YaHei UI',
+            scaffoldBackgroundColor: paper,
+            colorScheme:
+                ColorScheme.fromSeed(
+                  seedColor: accent,
+                  brightness: night ? Brightness.dark : Brightness.light,
+                ).copyWith(
+                  primary: accent,
+                  surface: surface,
+                  onPrimary: night ? paper : Colors.white,
+                ),
+            dividerColor: edge,
+            inputDecorationTheme: InputDecorationTheme(
+              filled: true,
+              fillColor: paper,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          builder: (ctx, child) => ListenableBuilder(
+            listenable: w,
+            builder: (_, _) => MediaQuery(
+              data: MediaQuery.of(ctx)
+                  .copyWith(textScaler: TextScaler.linear(w.fontScale)),
+              child: child!,
+            ),
+          ),
+          home: Gate(w, library, config, failed),
+        );
+      },
     ),
-    home: Gate(w, library, config, failed),
   );
 }
 
@@ -344,7 +382,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   children: [
                     Container(
                       height: 68,
-                      color: Colors.white,
+                      color: surface,
                       padding: EdgeInsets.symmetric(
                         horizontal: narrow ? 8 : 28,
                       ),
@@ -378,7 +416,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                           ],
                           if (!narrow) ...[
                             const SizedBox(width: 16),
-                            const CircleAvatar(
+                            CircleAvatar(
                               radius: 17,
                               backgroundColor: mint,
                               child: Icon(
@@ -406,7 +444,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                     ),
                                     child: Row(
                                       children: [
-                                        const Icon(
+                                        Icon(
                                           Icons.auto_awesome,
                                           size: 15,
                                           color: accent,
@@ -566,8 +604,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     return Container(
       width: mini ? 72 : 214,
       padding: EdgeInsets.symmetric(horizontal: mini ? 10 : 16, vertical: 18),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: surface,
         border: Border(right: BorderSide(color: edge)),
       ),
       child: Column(
@@ -582,7 +620,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   color: accent,
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: const Icon(Icons.layers_rounded, color: Colors.white),
+                child: Icon(Icons.layers_rounded, color: surface),
               ),
               if (!mini) ...[
                 const SizedBox(width: 10),

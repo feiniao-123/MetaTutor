@@ -114,6 +114,9 @@ def sync(db, user, graph, request):
             source, target = names.get(norm(a)), names.get(norm(b))
             if source and target:
                 link(source, target, why)
+    for n in nodes.values():
+        if n.get("kind") == "space" and n.get("origin") == "空间":
+            n.setdefault("spaceRole", "project" if "智能车定位" in [n["name"], *n["aliases"]] else "subject")
     if "chats" not in request:
         return
     dialogs = graph.setdefault("dialogs", {})

@@ -201,6 +201,65 @@ class _PreferencesState extends State<Preferences> {
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (section == 0 || section == 1)
+          card('界面主题', [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final (mode, label, icon) in [
+                  ('system', '跟随系统', Icons.brightness_auto_outlined),
+                  ('day', '白天模式', Icons.light_mode_outlined),
+                  ('night', '黑夜模式', Icons.dark_mode_outlined),
+                ])
+                  ChoiceChip(
+                    avatar: Icon(icon, size: 17),
+                    label: Text(label),
+                    selected: w.appearance == mode,
+                    onSelected: (_) {
+                      w.appearance = mode;
+                      w.save();
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            sub('主题色 · 用于按钮、选中项和进度条'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final (i, p) in palettes.indexed)
+                  ChoiceChip(
+                    showCheckmark: false,
+                    avatar: CircleAvatar(
+                      backgroundColor: night ? p.$3 : p.$2,
+                      child: activePalette == i
+                          ? Icon(Icons.check, size: 14, color: surface)
+                          : null,
+                    ),
+                    label: Text(p.$1),
+                    selected: activePalette == i,
+                    onSelected: (_) {
+                      w.palette = i;
+                      w.save();
+                    },
+                  ),
+              ],
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () {
+                  w.appearance = 'system';
+                  w.palette = 0;
+                  w.save();
+                },
+                child: const Text('恢复默认主题'),
+              ),
+            ),
+          ]),
         if (section == 0) ...[
           card('学习偏好', [
             tag('${w.grade}  ·  ${widget.lib.spaces.length} 个空间'),
